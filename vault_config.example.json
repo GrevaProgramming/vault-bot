@@ -1,0 +1,15 @@
+{
+  "local_llm": {
+    "enabled": true,
+    "model_name": "Qwen3.6-35B-A3B-Q4_K_M",
+    "model_path": "",
+    "server_exe": "",
+    "primary_endpoint": "http://127.0.0.1:8083",
+    "fallback_endpoint": "http://127.0.0.1:8089",
+    "endpoint": "http://127.0.0.1:8089",
+    "threads": 8,
+    "context_size": 8192,
+    "timeout_seconds": 300,
+    "startup_timeout_seconds": 240
+  }
+}

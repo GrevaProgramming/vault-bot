@@ -1,0 +1,38 @@
+# Run this script in an elevated PowerShell terminal (Run as Administrator) to register the Scheduled Task
+$ErrorActionPreference = "Stop"
+
+$taskName = "Obsidian Inbox Watcher"
+$vaultPath = $PSScriptRoot
+$vbsPath = Join-Path $vaultPath "silent_runner.vbs"
+
+Write-Host "Configuring Scheduled Task: '$taskName'..."
+
+$action = New-ScheduledTaskAction `
+    -Execute "wscript.exe" `
+    -Argument "//B //Nologo `"$vbsPath`"" `
+    -WorkingDirectory $vaultPath
+
+$trigger = New-ScheduledTaskTrigger -AtLogOn
+
+$settings = New-ScheduledTaskSettingsSet `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries `
+    -DisallowHardTerminate `
+    -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -MultipleInstances IgnoreNew
+
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+
+$task = Register-ScheduledTask `
+    -TaskName $taskName `
+    -Action $action `
+    -Trigger $trigger `
+    -Settings $settings `
+    -Principal $principal `
+    -Description "Monitors Obsidian _Inbox for new Web Clipper notes and processes them into the wiki" `
+    -Force
+
+Write-Host "`nTask successfully registered!" -ForegroundColor Green
+Get-ScheduledTask -TaskName $taskName | Select-Object TaskName, State, TaskPath | Format-List
+(Get-ScheduledTask -TaskName $taskName).Actions | Select-Object Execute, Arguments, WorkingDirectory | Format-List
+(Get-ScheduledTask -TaskName $taskName).Settings | Select-Object AllowStartIfOnBatteries, DontStopIfGoingOnBatteries, DisallowHardTerminate, ExecutionTimeLimit, MultipleInstances | Format-List

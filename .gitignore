@@ -1,0 +1,29 @@
+# Local vault data and configuration
+matrix_config.json
+vault_config.json
+vault_index.json
+matrix_session_state.json
+query_session_state.json
+pending_intent.json
+*.log
+*.pid
+.env
+.vault_ipc.lock
+
+# Python and local environments
+__pycache__/
+*.py[cod]
+.venv/
+
+# Obsidian user data and notes
+.obsidian/
+_Inbox/
+_Staging/
+_Archive/
+01_Wiki/
+00_Dashboard/
+99_Templates/
+
+# Model weights
+*.gguf
+*.safetensors

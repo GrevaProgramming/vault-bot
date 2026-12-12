@@ -1,0 +1,7 @@
+{
+  "homeserver_url": "https://matrix.org",
+  "user_id": "@you:example.org",
+  "access_token": "PASTE_A_MATRIX_ACCESS_TOKEN_HERE",
+  "room_id": "!your-room:example.org",
+  "allowed_user_id": "@you:example.org"
+}
