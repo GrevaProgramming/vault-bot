@@ -481,6 +481,28 @@ if (-not (Test-Path -LiteralPath $pythonwExe)) {
     $pythonwCommand = Get-Command pythonw.exe -ErrorAction SilentlyContinue
     if ($pythonwCommand) { $pythonwExe = $pythonwCommand.Source }
 }
+$shortcutStatus = 'Shortcuts were not created.'
+if ($pythonwExe -and (Test-Path -LiteralPath $pythonwExe)) {
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Vault Bot.lnk'
+        $startMenuFolder = Join-Path ([Environment]::GetFolderPath('Programs')) 'Vault Bot'
+        New-Item -ItemType Directory -Force -Path $startMenuFolder | Out-Null
+        $shortcutPaths = @($desktopShortcut, (Join-Path $startMenuFolder 'Vault Bot.lnk'))
+        foreach ($shortcutPath in $shortcutPaths) {
+            $shortcut = $shell.CreateShortcut($shortcutPath)
+            $shortcut.TargetPath = $pythonwExe
+            $shortcut.Arguments = ('"' + $companionScript + '"')
+            $shortcut.WorkingDirectory = $VaultPath
+            $shortcut.IconLocation = (Join-Path $VaultPath 'vault_pixel_icon.ico')
+            $shortcut.Description = 'Open your Vault Bot companion'
+            $shortcut.Save()
+        }
+        $shortcutStatus = 'A Vault Bot shortcut is on your Desktop and in the Start Menu.'
+    } catch {
+        Show-Warning 'Vault Bot is installed, but Windows could not create the Desktop and Start Menu shortcuts.'
+    }
+}
 $companionPidFile = Join-Path $AppData 'pids\vault_pixel_companion.pid'
 $companionRunning = $false
 if (Test-Path -LiteralPath $companionPidFile) {
@@ -523,6 +545,7 @@ Your vault folder is:
 $VaultPath
 
 The AI model runs on this computer. Your Matrix messages travel through the homeserver you chose.
+$shortcutStatus
 $startupText
 "@
 $botInvite = if (Test-MatrixConfig $matrixConfig) { "`nBot account: $($matrixConfig.user_id)`nYour account: $($matrixConfig.allowed_user_id)`n`n" } else { "`n`n" }

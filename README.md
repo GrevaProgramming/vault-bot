@@ -22,6 +22,8 @@ Your AI runs on your computer. Your notes stay in your vault, and your messages 
 4. If Obsidian already has a vault, setup uses it automatically when there is only one. If it finds several, it offers the most recently opened one first. If you have no vault yet, setup offers the default `Documents\Obsidian` location, with an option to choose another folder. Vault Bot keeps its app files in that vault; the AI model lives separately under your Windows app data.
 5. Connect Element X in the setup, or choose **Set up later**. When the setup finishes, invite the bot to a private room.
 
+Setup adds a Vault Bot shortcut to your Desktop and Start Menu. It opens the animated companion for the vault you chose.
+
 The installer handles Python, the app dependencies, and the local AI model. The model download is about 21 GB and can take a while.
 
 If Python is missing, the installer can add it for your Windows account. Setup checks free space on the model and vault drives and warns before continuing if space is low. You need internet and about 30 GB of free space for the first install. Later runs reuse the downloaded model.
