@@ -516,10 +516,12 @@ def _note_index_entry(title: str) -> Optional[Dict[str, Any]]:
         return None
     try:
         with open(INDEX_FILE, "r", encoding="utf-8") as f:
-            notes = json.load(f).get("notes", {})
+            index_data = json.load(f)
+        nested_notes = index_data.get("notes")
+        notes = nested_notes if isinstance(nested_notes, dict) else index_data
         target_lower = str(title or "").strip().strip("[]# ").lower()
         for note_title, info in notes.items():
-            if note_title.lower() == target_lower:
+            if isinstance(info, dict) and str(note_title).lower() == target_lower:
                 return info
     except Exception as e:
         write_log(f"[INDEX] Error resolving task note {title}: {e}")
@@ -540,16 +542,28 @@ def _note_path_from_index(info: Dict[str, Any]) -> Optional[str]:
     return target_path
 
 
-def _is_task_note(title: str) -> bool:
+def _is_completable_note(title: str) -> bool:
     info = _note_index_entry(title)
     if not info:
         return False
     note_path = _note_path_from_index(info)
-    if not note_path:
+    if not note_path or not os.path.isfile(note_path):
         return False
     rel_path = os.path.relpath(note_path, VAULT_ROOT)
     rel_path = os.path.normcase(os.path.normpath(rel_path)).replace("/", "\\")
-    return rel_path.startswith(("01_wiki\\life\\tasks\\", "01_wiki\\life\\shopping\\"))
+    if rel_path.startswith(("01_wiki\\life\\tasks\\", "01_wiki\\life\\shopping\\")):
+        return True
+    try:
+        with open(note_path, "r", encoding="utf-8") as f:
+            frontmatter = f.read(4096)
+        return bool(re.search(
+            r"(?m)^epistemic_status:\s*(?:Hypothesis\s*/\s*Opinion|Open Question)\s*$",
+            frontmatter,
+            flags=re.IGNORECASE,
+        ))
+    except OSError as e:
+        write_log(f"[INDEX] Error checking completion status for {title}: {e}")
+        return False
 
 
 def _update_note_status_on_disk(title: str, new_status: str) -> bool:
@@ -589,7 +603,7 @@ def _update_note_status_on_disk(title: str, new_status: str) -> bool:
 
 
 def _complete_task_note(title: str) -> bool:
-    if not _is_task_note(title):
+    if not _is_completable_note(title):
         return False
     return _update_note_status_on_disk(title, "completed")
 

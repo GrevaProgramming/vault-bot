@@ -642,7 +642,11 @@ def get_1hop_neighbors(seed_docs: List[Dict[str, Any]], corpus: List[Dict[str, A
 
 def get_open_loops(corpus: List[Dict[str, Any]]) -> Dict[str, Any]:
     unresolved_statuses = {"Hypothesis / Opinion", "Open Question"}
-    open_notes = [d for d in corpus if d.get("epistemic_status") in unresolved_statuses]
+    open_notes = [
+        d for d in corpus
+        if d.get("epistemic_status") in unresolved_statuses
+        and d.get("note_status") not in {"completed", "archived"}
+    ]
 
     if not open_notes:
         return {
