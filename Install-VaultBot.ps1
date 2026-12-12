@@ -11,6 +11,19 @@ function Show-Info([string]$Text, [string]$Title = 'Vault Bot Setup') {
 function Show-Warning([string]$Text, [string]$Title = 'Vault Bot Setup') {
     [void][System.Windows.Forms.MessageBox]::Show($Text, $Title, [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
 }
+function Get-DiskSpace([string]$Path) {
+    try {
+        $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($Path))
+        if (-not $root) { return $null }
+        $drive = New-Object System.IO.DriveInfo($root)
+        if (-not $drive.IsReady) { return $null }
+        return [pscustomobject]@{
+            Root = $root
+            FreeBytes = [int64]$drive.AvailableFreeSpace
+            FreeGB = [Math]::Round($drive.AvailableFreeSpace / 1GB, 1)
+        }
+    } catch { return $null }
+}
 function Find-PythonExe {
     $candidates = New-Object System.Collections.Generic.List[string]
     $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
@@ -316,6 +329,32 @@ if (-not $VaultPath) {
         if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 0 }
         $VaultPath = $dialog.SelectedPath
     }
+}
+$modelPath = Join-Path (Join-Path $env:LOCALAPPDATA 'VaultBot') 'models\Qwen3.6-35B-A3B-Q4_K_M.gguf'
+$modelAlreadyDownloaded = $false
+if (Test-Path -LiteralPath $modelPath -PathType Leaf) {
+    try { $modelAlreadyDownloaded = (Get-Item -LiteralPath $modelPath).Length -ge 20GB } catch { }
+}
+$modelDrive = Get-DiskSpace $env:LOCALAPPDATA
+$vaultDrive = Get-DiskSpace $VaultPath
+$spaceWarnings = New-Object System.Collections.Generic.List[string]
+$minimumModelSpace = if ($modelAlreadyDownloaded) { 2GB } else { 30GB }
+if (-not $modelDrive) {
+    $spaceWarnings.Add("I couldn't check free space on the drive used for the AI model: $env:LOCALAPPDATA")
+} elseif ($modelDrive.FreeBytes -lt $minimumModelSpace) {
+    $neededGB = [Math]::Round($minimumModelSpace / 1GB)
+    $spaceWarnings.Add("AI model drive ($($modelDrive.Root)) has $($modelDrive.FreeGB) GB free; about $neededGB GB is recommended$(if ($modelAlreadyDownloaded) { ' to install the remaining pieces' } else { ' for the first model download' }).")
+}
+if ($vaultDrive -and $modelDrive -and $vaultDrive.Root.TrimEnd('\') -ine $modelDrive.Root.TrimEnd('\') -and $vaultDrive.FreeBytes -lt 1GB) {
+    $spaceWarnings.Add("Vault drive ($($vaultDrive.Root)) has only $($vaultDrive.FreeGB) GB free. Free at least 1 GB before installing into this vault.")
+} elseif (-not $vaultDrive) {
+    $spaceWarnings.Add("I couldn't check free space on the drive that will hold your vault: $VaultPath")
+}
+if ($spaceWarnings.Count -gt 0) {
+    $modelSpaceNote = if ($modelAlreadyDownloaded) { 'The AI model is already downloaded.' } else { 'The model download is about 21 GB; 30 GB free is recommended for the first install.' }
+    $spaceMessage = "Low disk space may stop setup or fill your drive:`n`n$($spaceWarnings -join "`n")`n`nFree some space and rerun setup, or choose Yes to try anyway.`n`n$modelSpaceNote"
+    $continueForSpace = [System.Windows.Forms.MessageBox]::Show($spaceMessage, 'Check your free disk space', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    if ($continueForSpace -ne [System.Windows.Forms.DialogResult]::Yes) { exit 0 }
 }
 if ($makeDefaultVault) {
     New-Item -ItemType Directory -Force -Path (Join-Path $VaultPath '.obsidian') | Out-Null

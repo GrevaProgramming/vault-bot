@@ -24,7 +24,7 @@ Your AI runs on your computer. Your notes stay in your vault, and your messages 
 
 The installer handles Python, the app dependencies, and the local AI model. The model download is about 21 GB and can take a while.
 
-If Python is missing, the installer can add it for your Windows account. You need internet for setup and about 30 GB of free space for the first install. Later runs reuse the downloaded model.
+If Python is missing, the installer can add it for your Windows account. Setup checks free space on the model and vault drives and warns before continuing if space is low. You need internet and about 30 GB of free space for the first install. Later runs reuse the downloaded model.
 
 ## What you need for Element X
 
