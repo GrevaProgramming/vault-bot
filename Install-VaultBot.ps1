@@ -456,6 +456,7 @@ if (-not (Test-Path $model)) {
 $configPath = Join-Path $VaultPath 'vault_config.json'
 if (Test-Path $configPath) { $config = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json }
 else { $config = [pscustomobject]@{} }
+$config | Add-Member -Force -NotePropertyName python_exe -NotePropertyValue $pythonExe
 if (-not $config.PSObject.Properties['local_llm']) { $config | Add-Member -NotePropertyName local_llm -NotePropertyValue ([pscustomobject]@{}) }
 $llm = $config.local_llm
 $llm | Add-Member -Force -NotePropertyName enabled -NotePropertyValue $true
@@ -474,6 +475,30 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [System.IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 20), $utf8NoBom)
 
 Write-Host 'Step 6 of 6 — Finish up' -ForegroundColor Cyan
+$companionScript = Join-Path $VaultPath 'vault_pixel_companion.pyw'
+$pythonwExe = Join-Path (Split-Path -Parent $pythonExe) 'pythonw.exe'
+if (-not (Test-Path -LiteralPath $pythonwExe)) {
+    $pythonwCommand = Get-Command pythonw.exe -ErrorAction SilentlyContinue
+    if ($pythonwCommand) { $pythonwExe = $pythonwCommand.Source }
+}
+$companionPidFile = Join-Path $AppData 'pids\vault_pixel_companion.pid'
+$companionRunning = $false
+if (Test-Path -LiteralPath $companionPidFile) {
+    $companionPidRaw = (Get-Content -LiteralPath $companionPidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if ($companionPidRaw -match '^\d+$') {
+        $companionProcess = Get-Process -Id ([int]$companionPidRaw) -ErrorAction SilentlyContinue
+        $companionRunning = [bool]($companionProcess -and $companionProcess.ProcessName -match '^pythonw$')
+    }
+}
+if (-not $companionRunning) {
+    if ($pythonwExe -and (Test-Path -LiteralPath $pythonwExe)) {
+        try { Start-Process -FilePath $pythonwExe -ArgumentList "`"$companionScript`"" -WorkingDirectory $VaultPath }
+        catch { Show-Warning 'Vault Bot is installed, but the animated companion could not start. You can open vault_pixel_companion.pyw from your vault folder.' }
+    } else {
+        Show-Warning 'Could not find pythonw.exe, so the animated vault companion will not start automatically.'
+    }
+}
+$startupText = if (Test-MatrixConfig $matrixConfig) { 'Vault Bot and its animated companion are starting now. If you enabled automatic sign-in, both will also start when you sign in to Windows.' } else { 'The animated companion is starting now. Connect Element X later to turn on messaging.' }
 if (Test-MatrixConfig $matrixConfig) {
     $runner = Join-Path $VaultPath 'silent_runner.vbs'
     try { Start-Process -FilePath 'wscript.exe' -ArgumentList "//B //Nologo `"$runner`"" -WorkingDirectory $VaultPath }
@@ -489,7 +514,6 @@ if (Test-MatrixConfig $matrixConfig) {
     $openConfig = [System.Windows.Forms.MessageBox]::Show('Vault Bot is installed. Element X is not connected yet. Would you like to open its private settings file now?', 'One last step', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($openConfig -eq [System.Windows.Forms.DialogResult]::Yes) { Start-Process notepad.exe -ArgumentList "`"$matrixPath`"" }
 }
-
 $done = @"
 Vault Bot is installed in your chosen vault.
 
@@ -499,7 +523,7 @@ Your vault folder is:
 $VaultPath
 
 The AI model runs on this computer. Your Matrix messages travel through the homeserver you chose.
-Vault Bot is starting now. If you enabled automatic sign-in, it will also start when you sign in to Windows.
+$startupText
 "@
 $botInvite = if (Test-MatrixConfig $matrixConfig) { "`nBot account: $($matrixConfig.user_id)`nYour account: $($matrixConfig.allowed_user_id)`n`n" } else { "`n`n" }
 [void][System.Windows.Forms.MessageBox]::Show(($done -replace 'If you connected Element X,', ($botInvite + 'If you connected Element X,')), 'Vault Bot is ready', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)

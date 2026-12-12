@@ -542,10 +542,54 @@ function Maintain-MatrixListener {
     }
 }
 
+# Keep the visible vault companion running so its working animation and controls are available.
+function Maintain-VaultCompanion {
+    $companionScript = Join-Path $VaultPath 'vault_pixel_companion.pyw'
+    if (-not (Test-Path $companionScript)) { return }
+
+    # Give a companion launched moments earlier by the installer time to write its PID.
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        $alivePid = Test-PidFileAlive -ServiceName 'vault_pixel_companion' -ExpectedProcessRegex '^pythonw$'
+        if ($alivePid) { return }
+        Start-Sleep -Milliseconds 250
+    }
+
+    try {
+        $pywExe = $null
+        $vaultConfigPath = Join-Path $VaultPath 'vault_config.json'
+        if (Test-Path -LiteralPath $vaultConfigPath) {
+            try {
+                $vaultConfig = Get-Content -Raw -LiteralPath $vaultConfigPath | ConvertFrom-Json
+                if ($vaultConfig.python_exe) {
+                    $candidate = Join-Path (Split-Path -Parent ([string]$vaultConfig.python_exe)) 'pythonw.exe'
+                    if (Test-Path -LiteralPath $candidate) { $pywExe = $candidate }
+                }
+            } catch { }
+        }
+        if (-not $pywExe) { $pywExe = (Get-Command pythonw.exe -ErrorAction SilentlyContinue).Source }
+        if (-not $pywExe -or -not (Test-Path $pywExe)) { $pywExe = 'pythonw' }
+        $pinfo = New-Object System.Diagnostics.ProcessStartInfo
+        $pinfo.FileName = $pywExe
+        $pinfo.Arguments = ('"' + $companionScript + '"')
+        $pinfo.WorkingDirectory = $VaultPath
+        $pinfo.UseShellExecute = $false
+        $pinfo.CreateNoWindow = $true
+        $pinfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+        $started = [System.Diagnostics.Process]::Start($pinfo)
+        if ($started) {
+            try { $started.PriorityClass = 'Normal' } catch { }
+            Write-Log ("Watchdog: Started vault companion (PID $($started.Id)).")
+        }
+    } catch {
+        Write-Log ('Warning: Could not launch vault_pixel_companion.pyw: ' + $_)
+    }
+}
+
 if ($Script:ProcessLassoActive) {
     Write-Log 'Stealth: Skipped priority/affinity overrides because ProcessGovernor.exe is active.'
 }
 Maintain-MatrixListener -Startup
+Maintain-VaultCompanion
 $Script:LastListenerAudit = Get-Date
 
 $validExtensions = @('.md', '.m4a', '.mp3', '.wav', '.aac', '.ogg', '.png', '.jpg', '.jpeg')
@@ -562,6 +606,7 @@ while ($true) {
     # Check and auto-prune orphaned listeners every 60 seconds
     if (((Get-Date) - $Script:LastListenerAudit).TotalSeconds -ge 60) {
         Maintain-MatrixListener
+        Maintain-VaultCompanion
         $Script:LastListenerAudit = Get-Date
     }
 
