@@ -1,36 +1,42 @@
-# Vault Bot
+# Vault Bot 🤖
 
-A local-first assistant for an Obsidian vault. It captures notes and audio, searches your vault, and replies through Element X using the Matrix Client-Server API. LLM inference runs locally with llama.cpp.
+### Your Obsidian vault, one chat away.
 
-## Conversational model
+Toss Vault Bot a thought in **Element X** and it can save it. Ask what you were thinking about last week and it can search your notes. Follow up naturally; it uses the conversation to understand what you mean.
 
-The default model is **Qwen3.6-35B-A3B, Q4_K_M GGUF**. It is a much larger instruction model than the previous Qwen2.5 3B model, with a reasoning mode suited to follow-up intent and multi-step questions. CPU inference is intentionally supported; answers can take minutes. The quantized file is about 20.5 GB, so allow at least 30 GB free for model and runtime files. The first request waits up to four minutes for a cold model load. The `local_llm.gpu_layers` setting controls llama.cpp Vulkan offload (`0` keeps it CPU-only; raise it only when the system GPU and shared memory support the model).
+Your AI runs on your computer. Your notes stay in your vault, and your messages travel through the Matrix homeserver you choose.
 
-## Install on Windows
+## What it can do
 
-1. Install Python 3.12 (64-bit) and Git.
-2. Download or clone this repository.
-3. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\Install-VaultBot.ps1` from PowerShell. Select the Obsidian vault folder when prompted. The installer copies app files, installs Python packages, downloads llama.cpp and the model, and adds/updates only the `local_llm` section of `vault_config.json`. It preserves existing vault configuration.
-4. Add a Matrix access token, your Element X room ID, and your Matrix user ID to `matrix_config.json`. Keep that file private. `allowed_user_id` restricts which Matrix account can control the bot.
-5. If the installer detects a complete Matrix configuration, it offers to register the inbox watcher and listener to start at sign-in. Otherwise, complete the private config and run `python matrix_listener.py`.
+- **Catch ideas:** Send a thought or task and Vault Bot files it in Obsidian.
+- **Find what you remember:** Ask a question, then refine it with follow-ups.
+- **Have a real exchange:** It can reply without saving when you are testing, chatting, or asking something unclear.
+- **Handle voice notes:** Send audio in Element X and Vault Bot can transcribe it.
+- **Keep running:** Let it start with Windows so it is ready when you need it.
 
-The installer requires an internet connection and downloads a roughly 20.5 GB model once. Tesseract OCR is optional; install it separately if you need OCR for images. Audio transcription uses faster-whisper and downloads its small Whisper model the first time it runs.
+## Get it running
 
-## What gets installed
+1. Download the [latest ZIP](https://github.com/GrevaProgramming/vault-bot/archive/refs/heads/main.zip) and unzip it.
+2. Double-click **Install Vault Bot.bat**.
+3. Choose your Obsidian vault and follow the prompts. The installer takes care of Python, app dependencies, and the local AI model. The first model download is about 21 GB and can take a while.
+4. Connect Element X in the installer, or choose **Set up later** and fill in `matrix_config.json` when you are ready.
+5. Open Element X and message Vault Bot in a private room.
 
-The installer copies the app scripts into the selected vault and stores llama.cpp/model files under `%LOCALAPPDATA%\VaultBot`. Obsidian notes, indexes, Matrix credentials, and runtime logs are local data and are excluded from Git. Existing `matrix_config.json` and vault settings are preserved.
+If Python is missing, the installer can add it for your Windows account. You need internet for setup and about 30 GB of free space for the first install. Later runs reuse the downloaded model.
 
-## Messaging
+## What you need for Element X
 
-Element X is a Matrix client; this app uses the Matrix Client-Server `/sync` endpoint and room message events. Set `allowed_user` to your own Matrix user ID. Messages from other senders are ignored. Use a private room with the bot.
-The local model interprets messages using the recent exchange, including the bot’s own questions and confirmations. The bot asks when intent is unclear, and an ambiguous message does not trigger a vault write. Short replies are understood in context instead of being routed by fixed phrases.
+To connect the bot, have its Matrix account ID and access token, your own Matrix account ID, and the private room ID. The setup window saves these only in `matrix_config.json` inside your vault. Keep that file private. Messages are accepted only from the account you list as yours.
 
-## Model license
+If you do not have the bot account details yet, finish the app setup first and come back to this file later. You can start Vault Bot automatically at sign-in after the connection is ready.
 
-The Qwen model is published under Apache-2.0. See the [Qwen model card](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) and [GGUF files](https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF). llama.cpp is distributed under its upstream license.
+## A couple of useful notes
 
-## Limitations
+- The first reply can take a few minutes while the local AI loads. Later replies depend on your computer and can still take some time.
+- Voice transcription downloads its small speech model the first time you send audio.
+- Image OCR is optional and needs Tesseract installed separately.
+- Your notes, Matrix settings, indexes, and local AI model are not part of this GitHub project.
 
-- CPU-only operation is slow by design. Model throughput depends on your CPU and memory bandwidth.
-- OCR requires the external Tesseract executable for the standard OCR path.
-- Matrix access tokens grant account access; do not commit `matrix_config.json`.
+## Want to peek under the hood?
+
+Vault Bot uses [Qwen3.6](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) for local reasoning and [llama.cpp](https://github.com/ggml-org/llama.cpp) to run it. The model is published under Apache-2.0. The optional `local_llm.gpu_layers` setting controls Vulkan GPU offload; it stays at `0` by default for compatibility.
