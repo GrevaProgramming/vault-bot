@@ -1135,9 +1135,12 @@ def classify_intent(text: str, last_bot_reply: Optional[str] = None, conversatio
         "- action: operate on the vault (delete last note, skip/don't file this). Not a new note.\n"
         "  Examples: 'delete last', 'that was an accident', 'cancel', 'ignore that'.\n"
         "- unclear: cannot tell; do not guess a note.\n"
-        "Follow-up refinement rules:\n"
-        "- 'no, something else', 'keep reminding me', 'next one', 'try again' after a vault answer are queries (not unclear).\n"
-        "- Interpret short follow-ups using the recent conversation, not as standalone messages.\n"
+        "Conversation rules:\n"
+        "- Read the recent dialogue as one conversation. The current message may answer, correct, or continue the assistant's last message.\n"
+        "- Do not classify a short reply as a note just because it is a statement or lacks a question mark.\n"
+        "- Honor the user's meaning when they say not to save or file something; never route that message as a note.\n"
+        "- If the message is ambiguous in context, choose unclear instead of guessing that it is a note.\n"
+        "- 'no, something else', 'keep reminding me', 'next one', and 'try again' after a vault answer continue the query.\n"
     )
     if history_block:
         prompt += f"\nRecent conversation (for context only):\n{history_block}\n\n"
@@ -1267,25 +1270,39 @@ def orchestrate_conversational_turn(
     history_block = "\n".join(history_lines) if history_lines else "(no recent chat history)"
 
     prompt = (
-        "You are a vault action orchestrator. Decompose the user message into a short conversational reply "
-        "and an ordered list of executable actions.\n\n"
+        "You are the conversational assistant for an Obsidian vault. Interpret the user's intent by reasoning "
+        "over the whole recent dialogue, including your own prior messages. Return a natural reply and only the "
+        "vault actions the user intends.\n\n"
         "Rules:\n"
         "- CRITICAL: If the message contains BOTH an explicit question/lookup AND a reminder/task/note, emit both actions.\n"
-        "- ONLY emit 'query_vault' when the user EXPLICITLY asks a direct question or lookup (e.g. 'what did I say about...', 'check my notes on...'). Never emit query_vault for personal thoughts, journal notes, or topics.\n"
-        "- If the message is a personal thought, musing, fact, errand, or topic (e.g. 'Nerve flossing exercises for sciatica'), emit ONLY 'create_note'. Do NOT assume it is a search query or a task.\n"
-        "- When a request asks to create a task, note, or reminder, include a create_note action (e.g. Life/Tasks).\n"
-        "- Only return an empty actions array for simple chit-chat with no vault operations.\n"
-        "- CRITICAL: Never emit 'delete_note' unless the user EXPLICITLY and UNAMBIGUOUSLY commands deletion (e.g. 'delete the last note', 'trash that', 'remove the note titled X'). If the user says 'don't delete', 'nothing to delete', 'not asking to delete', or simply dictates a note, DO NOT emit delete_note; emit create_note.\n"
+        "- Use 'query_vault' when the dialogue indicates the user wants information retrieved from the vault, including indirect or context-dependent follow-ups. Do not query when they are expressing a thought to capture.\n"
+        "- Treat a user's short reply as a continuation when it plausibly answers or reacts to your most recent message. Resolve its intent from that context; do not file it as a new thought merely because it is a statement.\n"
+        "- If the user is responding to your question, confirmation request, or connectivity check, answer conversationally and do not create a note unless they clearly add that intent.\n"
+        "- Respect the user's stated intent not to save or file. Never emit create_note when the user says the content is only a test or should not be kept.\n"
+        "- File a thought when the dialogue makes clear that the user is capturing it for later, or when it is a standalone personal thought, fact, topic, or task with no stronger conversational meaning.\n"
+        "- When meaning remains uncertain, ask a brief clarifying question and return an empty actions array. Never guess a file action.\n"
+        "- Return an empty actions array for ordinary conversation that does not need vault operations.\n"
+        "- Only emit 'delete_last' when the user explicitly asks to delete the previous note. If the meaning is not explicit, do not delete; ask what they mean.\n"
+        "- If the user says not to save or file, do not emit create_note even if the message contains note-like content.\n"
         "- Never include meta-commentary like 'Based on your notes' or 'Action:' in the reply.\n\n"
         "Examples:\n"
         "User: What did I look into yesterday, and remind me to test dead time on the inverter driver\n"
         'JSON: {"conversational_reply": "Checking yesterday notes and saving task.", "actions": [{"type": "query_vault", "query": "What did I look into yesterday"}, {"type": "create_note", "content": "Test dead time on the inverter driver", "topic_l1": "Life", "topic_l2": "Tasks", "note_mode": "Actionable Task / Next Step"}]}'
         "\n\n"
+        "Recent conversation:\nassistant: Send the words 'Element X is connected' as a test; do not save it.\n"
+        "Current user: Element X is connected.\n"
+        'JSON: {"conversational_reply": "Got it — the Element X check came through. I have not saved it.", "actions": []}'
+        "\n\n"
+        "Recent conversation: (no chat history)\n"
+        "Current user: sensorless control for the next motor prototype\n"
+        'JSON: {"conversational_reply": "I’ll save that idea.", "actions": [{"type": "create_note", "content": "Explore sensorless control for the next motor prototype"}]}'
+        "\n\n"
         f"Recent conversation (oldest first):\n{history_block}\n\n"
         f"User message:\n{user_text[:1200]}\n\n"
         "Allowed action types:\n"
-        "- delete_note: target 'last' or 'last_2', count optional\n"
-        "- reclassify_note: target note title, topic_l1, topic_l2\n"
+        "- delete_last: delete the most recently filed note only when explicitly requested\n"
+        "- toggle_task: target_note, task_pattern, mark_done\n"
+        "- append_to_note: target_note, content, header optional\n"
         "- update_note_status: target note title, new_status (evergreen|seedling|archived)\n"
         "- query_vault: query string\n"
         "- create_note: distilled content, topic_l1, topic_l2, note_mode\n\n"
@@ -1318,7 +1335,12 @@ def orchestrate_conversational_turn(
         actions = data.get("actions")
         if not isinstance(actions, list):
             return None
-        data["actions"] = [a for a in actions if isinstance(a, dict)]
+        allowed_types = {
+            "delete_last", "toggle_task", "append_to_note", "update_note_status", "query_vault", "create_note"
+        }
+        if any(not isinstance(action, dict) or action.get("type") not in allowed_types for action in actions):
+            return None
+        data["actions"] = actions
         return data
     except Exception:
         return None

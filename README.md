@@ -23,6 +23,7 @@ The installer copies the app scripts into the selected vault and stores llama.cp
 ## Messaging
 
 Element X is a Matrix client; this app uses the Matrix Client-Server `/sync` endpoint and room message events. Set `allowed_user` to your own Matrix user ID. Messages from other senders are ignored. Use a private room with the bot.
+The local model interprets messages using the recent exchange, including the bot’s own questions and confirmations. The bot asks when intent is unclear, and an ambiguous message does not trigger a vault write. Short replies are understood in context instead of being routed by fixed phrases.
 
 ## Model license
 

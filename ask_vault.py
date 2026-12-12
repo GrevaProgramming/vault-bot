@@ -80,6 +80,30 @@ def append_chat_turns(user_text: str, assistant_text: str) -> List[Dict[str, str
     return turns
 
 
+def append_conversation_turn(role: str, text: str, event_id: Optional[str] = None) -> List[Dict[str, str]]:
+    """Stores one Matrix turn without changing vault-query follow-up state."""
+    if role not in {"user", "assistant"} or not text:
+        return load_query_session().get("turns") or []
+    try:
+        with cross_process_vault_lock(timeout=10.0):
+            session = load_query_session()
+            turns = list(session.get("turns") or [])
+            if event_id and any(turn.get("event_id") == event_id for turn in turns):
+                return turns[-6:]
+            if turns and turns[-1].get("role") == role and (turns[-1].get("text") or "").strip() == text.strip():
+                return turns[-6:]
+            turn = {"role": role, "text": text[:1200]}
+            if event_id:
+                turn["event_id"] = event_id
+            turns.append(turn)
+            session["turns"] = turns[-6:]
+            with open(SESSION_STATE_PATH, "w", encoding="utf-8") as f:
+                json.dump(session, f, ensure_ascii=False, indent=2)
+            return session["turns"]
+    except Exception:
+        return load_query_session().get("turns") or []
+
+
 def is_rejection_or_more_followup(query: str) -> bool:
     """Detects when the user says 'no that's not the one I was thinking of', 'something else?', 'what else?'"""
     q = query.lower().strip()
@@ -654,7 +678,13 @@ def get_open_loops(corpus: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-def query_vault(query: str, top_k: int = 3, conversation_history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+def query_vault(
+    query: str,
+    top_k: int = 3,
+    conversation_history: Optional[List[Dict[str, str]]] = None,
+    *,
+    record_chat_turns: bool = True,
+) -> Dict[str, Any]:
     """Smart dispatcher handling Open Loops, Thematic Review, Idea Collision, and Direct Retrieval."""
     cfg = load_vault_config()
     default_recency = cfg.get("recency_days", 14)
@@ -873,7 +903,8 @@ def query_vault(query: str, top_k: int = 3, conversation_history: Optional[List[
             bullet_lines = [f"{i}. **{d['title']}** — {(d.get('summary') or d.get('content') or '')[:1200]}" for i, d in enumerate(selected_docs, 1)]
             conv_answer = f"Here is the note {timeframe_label or 'from your vault'} that best matches:\n\n" + "\n\n".join(bullet_lines)
 
-    append_chat_turns(query, conv_answer)
+    if record_chat_turns:
+        append_chat_turns(query, conv_answer)
 
     source_meta = []
     for doc in selected_docs:

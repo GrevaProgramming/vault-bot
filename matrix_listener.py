@@ -66,18 +66,14 @@ os.makedirs(STAGING_DIR, exist_ok=True)
 # -----------------------------------------------------------------------------
 try:
     from local_llm_engine import (
-        classify_intent,
         orchestrate_conversational_turn,
-        parse_toggle_task_phrase,
-        parse_append_to_note_phrase,
         toggle_task,
         append_to_note,
-        is_delete_last_intent,
         execute_delete_last_note,
         is_llm_configured_on_demand,
         llm_task_session,
     )
-    from ask_vault import query_vault, search_vault, load_query_session, append_chat_turns
+    from ask_vault import query_vault, load_query_session, append_conversation_turn
 except ImportError as e:
     sys.stderr.write(f"[MATRIX_LISTENER] Failed importing local_llm_engine or ask_vault: {e}\n")
 
@@ -378,6 +374,18 @@ def _check_llm_health_cached() -> bool:
 def _enqueue_llm_work(fn, *args, **kwargs):
     return llm_executor.submit(fn, *args, **kwargs)
 
+
+def _is_transient_bot_message(text: str) -> bool:
+    """Excludes progress notices from reasoning context while keeping substantive bot turns."""
+    normalized = re.sub(r"^[^A-Za-z0-9]+", "", (text or "").strip().lower())
+    transient_phrases = (
+        "working on that",
+        "searching your vault",
+        "queued to file",
+        "audio memo received, transcribing",
+    )
+    return any(normalized.startswith(phrase) for phrase in transient_phrases)
+
 def _deterministic_fallback_reply() -> str:
     return (
         "I processed your request, but the local synthesis engine is currently unavailable. "
@@ -452,7 +460,7 @@ def dispatch_intent_routed_message(
         if staging_file:
             _purge_staging(staging_file)
         query_str = params.get("query") or raw_utterance
-        query_res = query_vault(query_str)
+        query_res = query_vault(query_str, record_chat_turns=False)
         if isinstance(query_res, dict):
             answer = query_res.get("answer") or "I searched your vault but didn't find any matching notes on that topic."
             sources = query_res.get("sources", [])
@@ -534,36 +542,15 @@ def _bg_process_text_note(text: str, timestamp_str: str, staging_path: str, room
 
 def _bg_process_text_note_inner(text: str, timestamp_str: str, staging_path: str, room_id: str, homeserver_url: str, access_token: str) -> None:
     write_log(f"[BG_TEXT] Processing text note: '{text[:60]}...'")
-    # Fast paths
-    if is_delete_last_intent(text):
-        dispatch_intent_routed_message(
-            "delete_last", {}, room_id, homeserver_url, access_token,
-            staging_file=staging_path, timestamp_str=timestamp_str, raw_utterance=text
-        )
-        return
-
-    toggle_match = parse_toggle_task_phrase(text)
-    if toggle_match:
-        dispatch_intent_routed_message(
-            "toggle_task", toggle_match, room_id, homeserver_url, access_token,
-            staging_file=staging_path, timestamp_str=timestamp_str, raw_utterance=text
-        )
-        return
-
-    append_match = parse_append_to_note_phrase(text)
-    if append_match:
-        dispatch_intent_routed_message(
-            "append_to_note", append_match, room_id, homeserver_url, access_token,
-            staging_file=staging_path, timestamp_str=timestamp_str, raw_utterance=text
-        )
-        return
-
-    # LLM classification & orchestration
+    # Matrix sync records the inbound turn before this worker starts. Exclude that current
+    # turn while passing the preceding user and assistant messages to the reasoning model.
     history = load_query_session().get("turns", [])
     history = [
         {"role": turn.get("role", "user"), "text": turn.get("text") or turn.get("content") or ""}
         for turn in history[-6:] if isinstance(turn, dict)
     ]
+    if history and history[-1].get("role") == "user" and history[-1].get("text", "").strip() == text.strip():
+        history = history[:-1]
     try:
         plan = orchestrate_conversational_turn(text, chat_history=history)
         if plan and plan.get("actions"):
@@ -572,44 +559,24 @@ def _bg_process_text_note_inner(text: str, timestamp_str: str, staging_path: str
                     act.get("type", "create_note"), act, room_id, homeserver_url, access_token,
                     staging_file=staging_path, timestamp_str=timestamp_str, raw_utterance=text
                 )
-            if not any(a.get("type") == "query_vault" for a in plan["actions"]):
-                append_chat_turns(text, plan.get("conversational_reply") or "Done.")
             return
         if plan is not None and not plan.get("actions"):
             _purge_staging(staging_path)
             reply = (plan.get("conversational_reply") or "I’m here. What would you like to look up or save?").strip()
             send_matrix_reply(homeserver_url, access_token, room_id, reply)
-            append_chat_turns(text, reply)
             return
     except Exception as e:
         write_log(f"[BG_TEXT ERROR] Orchestrator exception: {e}")
 
-    # Fallback to classify_intent() rather than blindly creating a note
+    # If reasoning failed or returned invalid JSON, preserve the message and ask the user.
     try:
-        intent_info = classify_intent(text, conversation_history=history)
-        intent = intent_info.get("intent", "note")
-        if intent == "action":
-            act_name = intent_info.get("action", "delete_last")
-            dispatch_intent_routed_message(
-                act_name, intent_info, room_id, homeserver_url, access_token,
-                staging_file=staging_path, timestamp_str=timestamp_str, raw_utterance=text
-            )
-        elif intent == "query":
-            dispatch_intent_routed_message(
-                "query_vault", {"query": text}, room_id, homeserver_url, access_token,
-                staging_file=staging_path, timestamp_str=timestamp_str, raw_utterance=text
-            )
-        else:
-            dispatch_intent_routed_message(
-                "create_note", intent_info, room_id, homeserver_url, access_token,
-                staging_file=staging_path, timestamp_str=timestamp_str, raw_utterance=text
-            )
-    except Exception as e:
-        write_log(f"[BG_TEXT ERROR] Fallback classify_intent failed: {e}")
-        dispatch_intent_routed_message(
-            "create_note", {}, room_id, homeserver_url, access_token,
-            staging_file=staging_path, timestamp_str=timestamp_str, raw_utterance=text
+        _purge_staging(staging_path)
+        send_matrix_reply(
+            homeserver_url, access_token, room_id,
+            "I’m not confident I understood that, so I haven’t changed your vault. Did you want me to save it, look something up, or just respond?",
         )
+    except Exception as e:
+        write_log(f"[BG_TEXT ERROR] Could not ask for intent clarification: {e}")
 
 def _bg_process_voice(audio_path: str, timestamp_str: str, room_id: str, homeserver_url: str, access_token: str, event_id: Optional[str] = None) -> None:
     with llm_task_session("mx_voice"):
@@ -632,6 +599,7 @@ def _bg_process_voice_inner(audio_path: str, timestamp_str: str, room_id: str, h
         _purge_staging(audio_path)
         return
 
+    append_conversation_turn("user", transcript, event_id)
     write_log(f"[BG_VOICE] Transcribed: '{transcript}'")
     send_matrix_reply(homeserver_url, access_token, room_id, f"🎙️ Transcribed: \"{transcript}\"")
 
@@ -701,6 +669,7 @@ def run_matrix_listener():
     homeserver_url = config.get("homeserver_url", "https://matrix-client.matrix.org").rstrip("/")
     access_token = config.get("access_token")
     allowed_user = config.get("allowed_user_id")
+    bot_user_id = config.get("user_id")
     current_room_id = config.get("room_id")
 
     if not access_token or not allowed_user:
@@ -721,6 +690,20 @@ def run_matrix_listener():
             data = r.json()
             since_token = data.get("next_batch")
             write_log(f"[SYNC] Initial sync complete. Baseline token: {since_token[:15]}...")
+            # Seed the conversation context from recent Element X messages without reprocessing them.
+            for room_data in data.get("rooms", {}).get("join", {}).values():
+                for evt in room_data.get("timeline", {}).get("events", []):
+                    if evt.get("type") != "m.room.message":
+                        continue
+                    sender = evt.get("sender")
+                    content = evt.get("content", {})
+                    body = (content.get("body") or "").strip()
+                    if content.get("msgtype") != "m.text" or not body:
+                        continue
+                    if sender == allowed_user:
+                        append_conversation_turn("user", body, evt.get("event_id"))
+                    elif sender == bot_user_id and not _is_transient_bot_message(body):
+                        append_conversation_turn("assistant", body, evt.get("event_id"))
             # Check for any pending room invites
             invites = data.get("rooms", {}).get("invite", {})
             for inv_room_id, inv_info in invites.items():
@@ -780,7 +763,15 @@ def run_matrix_listener():
                     if len(processed_event_ids) > 1000:
                         processed_event_ids.clear()
 
-                    # Security boundary: Only accept messages from allowed user
+                    # Preserve the bot's own recent words so short replies can be understood in context.
+                    if sender == bot_user_id and evt_type == "m.room.message":
+                        bot_content = evt.get("content", {})
+                        bot_body = (bot_content.get("body") or "").strip()
+                        if bot_content.get("msgtype") == "m.text" and bot_body and not _is_transient_bot_message(bot_body):
+                            append_conversation_turn("assistant", bot_body, evt_id)
+                        continue
+
+                    # Security boundary: Only accept commands from the configured user.
                     if sender != allowed_user:
                         continue
 
@@ -794,43 +785,9 @@ def run_matrix_listener():
                             body_text = content.get("body", "").strip()
                             if not body_text:
                                 continue
+                            append_conversation_turn("user", body_text, evt_id)
                             write_log(f"[MSG INTAKE] Received text from {sender}: {body_text[:60]}")
 
-                            lower_body = body_text.lower()
-                            explicit_no_save = re.search(
-                                r"\b(?:do\s+not|don['’]?t|please\s+do\s+not|please\s+don['’]?t)\s+"
-                                r"(?:save|file|store|remember|capture)\b",
-                                lower_body,
-                            )
-                            availability_check = re.search(
-                                r"\b(?:are\s+you\s+there|are\s+you\s+online|can\s+you\s+hear\s+me|"
-                                r"is\s+(?:this|the\s+connection)\s+working|connectivity\s+check)\b",
-                                lower_body,
-                            )
-                            if explicit_no_save:
-                                reply = "Understood — I won't save that."
-                                send_matrix_reply(homeserver_url, access_token, room_id, reply, session=session)
-                                append_chat_turns(body_text, reply)
-                                continue
-                            if availability_check:
-                                reply = "Yes, I'm receiving your message here. What would you like to look up or save?"
-                                send_matrix_reply(homeserver_url, access_token, room_id, reply, session=session)
-                                append_chat_turns(body_text, reply)
-                                continue
-
-                            # Fast-path 1: Instant delete / cancel command (zero latency, no queuing)
-                            if is_delete_last_intent(body_text):
-                                del_count = cancel_active_jobs()
-                                deleted_title = execute_delete_last_note()
-                                if deleted_title:
-                                    send_matrix_reply(homeserver_url, access_token, room_id, f"🗑️ Deleted previous note *{deleted_title}*.", session=session)
-                                elif del_count > 0:
-                                    send_matrix_reply(homeserver_url, access_token, room_id, f"🛑 Canceled {del_count} in-flight capture(s).", session=session)
-                                else:
-                                    send_matrix_reply(homeserver_url, access_token, room_id, "Skipped filing that (no recent note found to delete).", session=session)
-                                continue
-
-                            # Fast-path 2: Query check
                             send_matrix_reply(homeserver_url, access_token, room_id, "💭 Working on that...", session=session)
 
                             staging_file = os.path.join(STAGING_DIR, f"matrix_note_{timestamp_str}.md")
