@@ -18,17 +18,19 @@ Your AI runs on your computer. Your notes stay in your vault, and your messages 
 
 1. Download the [latest ZIP](https://github.com/GrevaProgramming/vault-bot/archive/refs/heads/main.zip) and unzip it.
 2. Double-click **Install Vault Bot.bat**.
-3. Choose your Obsidian vault and follow the prompts. The installer takes care of Python, app dependencies, and the local AI model. The first model download is about 21 GB and can take a while.
-4. Connect Element X in the installer, or choose **Set up later** and fill in `matrix_config.json` when you are ready.
-5. Open Element X and message Vault Bot in a private room.
+3. If Obsidian is not installed, choose **Install**. Its official Windows setup opens so you can choose its available install options and location.
+4. Choose an existing vault folder, or make a new folder for your notes. Vault Bot keeps its app files in that vault; the AI model lives separately under your Windows app data.
+5. Connect Element X in the setup, or choose **Set up later**. When the setup finishes, invite the bot to a private room.
+
+The installer handles Python, the app dependencies, and the local AI model. The model download is about 21 GB and can take a while.
 
 If Python is missing, the installer can add it for your Windows account. You need internet for setup and about 30 GB of free space for the first install. Later runs reuse the downloaded model.
 
 ## What you need for Element X
 
-To connect the bot, have its Matrix account ID and access token, your own Matrix account ID, and the private room ID. The setup window saves these only in `matrix_config.json` inside your vault. Keep that file private. Messages are accepted only from the account you list as yours.
+To connect the bot, first create a separate Matrix account for it in Element X. The setup walks you through signing in to that account. It asks for the bot’s homeserver, Matrix ID, and password, plus your own Matrix ID (find yours in your Element X profile). It uses the password to sign the bot in, then saves the resulting access token in `matrix_config.json` inside your vault. The password itself is not saved. Keep `matrix_config.json` private. Messages are accepted only from the account you list as yours.
 
-If you do not have the bot account details yet, finish the app setup first and come back to this file later. You can start Vault Bot automatically at sign-in after the connection is ready.
+After setup, invite the bot account to a private Element X room. Once running, Vault Bot joins automatically and remembers that room. If your homeserver uses single sign-on instead of password sign-in, choose **Set up later** and enter an access token in `matrix_config.json`. You can start Vault Bot automatically at sign-in after the connection is ready; the installer starts it right away too.
 
 ## A couple of useful notes
 

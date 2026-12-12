@@ -39,33 +39,79 @@ function Find-PythonExe {
 function Test-MatrixConfig($Config) {
     if (-not $Config) { return $false }
     $token = [string]$Config.access_token
-    return ([bool]$Config.homeserver_url -and [bool]$Config.user_id -and [bool]$Config.room_id -and [bool]$Config.allowed_user_id -and $token -and $token -ne 'PASTE_A_MATRIX_ACCESS_TOKEN_HERE' -and $token -notmatch '^PASTE_')
+    return ([bool]$Config.homeserver_url -and [bool]$Config.user_id -and [bool]$Config.allowed_user_id -and $token -and $token -ne 'PASTE_A_MATRIX_ACCESS_TOKEN_HERE' -and $token -notmatch '^PASTE_')
+}
+function Find-ObsidianExe {
+    $keys = @(
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    )
+    foreach ($key in $keys) {
+        foreach ($app in (Get-ItemProperty $key -ErrorAction SilentlyContinue)) {
+            if ($app.DisplayName -notmatch '^Obsidian(\s|$)') { continue }
+            $icon = [string]$app.DisplayIcon
+            if ($icon -match '^"?(?<path>.*?Obsidian\.exe)"?(,\d+)?$' -and (Test-Path -LiteralPath $Matches.path)) { return $Matches.path }
+            if ($app.InstallLocation) {
+                $found = Get-ChildItem -LiteralPath $app.InstallLocation -Filter 'Obsidian.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($found) { return $found.FullName }
+            }
+        }
+    }
+    $roots = @(
+        (Join-Path $env:LOCALAPPDATA 'Obsidian'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Obsidian'),
+        (Join-Path $env:ProgramFiles 'Obsidian')
+    )
+    if (${env:ProgramFiles(x86)}) { $roots += Join-Path ${env:ProgramFiles(x86)} 'Obsidian' }
+    foreach ($root in $roots) {
+        if (-not $root -or -not (Test-Path -LiteralPath $root)) { continue }
+        $found = Get-ChildItem -LiteralPath $root -Filter 'Obsidian.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { return $found.FullName }
+    }
+    return $null
+}
+function Install-Obsidian {
+    Write-Host 'Getting the official Obsidian installer...' -ForegroundColor Cyan
+    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/obsidianmd/obsidian-releases/releases/latest' -Headers @{ 'User-Agent'='VaultBot-Setup' } -TimeoutSec 30
+    $asset = $release.assets | Where-Object { $_.name -match '^Obsidian-\d+\.\d+\.\d+\.exe$' } | Select-Object -First 1
+    if (-not $asset) { throw 'I could not find the official Windows installer on the Obsidian releases page.' }
+    $installer = Join-Path $env:TEMP $asset.name
+    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $installer
+    if ($asset.digest -match '^sha256:(?<hash>[0-9a-fA-F]{64})$') {
+        $expectedHash = $Matches.hash
+        $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+        if ($actual -ne $expectedHash) { throw 'The downloaded Obsidian installer did not pass its file check.' }
+    }
+    Write-Host 'Obsidian setup is opening. Choose the install options and location you prefer.' -ForegroundColor Cyan
+    $process = Start-Process -FilePath $installer -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw 'Obsidian setup did not finish. You can run Vault Bot setup again later.' }
+    return (Find-ObsidianExe)
 }
 function Show-MatrixSetupDialog($ExistingConfig) {
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'Connect Element X'
+    $form.Text = 'Connect your Element X bot'
     $form.StartPosition = 'CenterScreen'
-    $form.Size = [System.Drawing.Size]::new(620, 420)
+    $form.Size = [System.Drawing.Size]::new(650, 400)
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $form.MaximizeBox = $false
     $form.MinimizeBox = $false
     $form.Font = [System.Drawing.Font]::new('Segoe UI', 9)
 
     $intro = New-Object System.Windows.Forms.Label
-    $intro.Text = 'Add your Matrix bot details. The access token is saved only in matrix_config.json inside your vault.'
+    $intro.Text = 'Create a separate Matrix account for the bot in Element X first. Enter that account below. In Element X, open your profile to find your own Matrix ID. The bot password is sent securely to its homeserver and is not saved.'
     $intro.Location = [System.Drawing.Point]::new(20, 15)
-    $intro.Size = [System.Drawing.Size]::new(560, 38)
+    $intro.Size = [System.Drawing.Size]::new(590, 44)
     $form.Controls.Add($intro)
 
     $fields = @{}
     $rows = @(
         [pscustomobject]@{ Key='homeserver_url'; Label='Homeserver URL'; Value=$(if ($ExistingConfig.homeserver_url) { $ExistingConfig.homeserver_url } else { 'https://matrix.org' }); Secret=$false },
-        [pscustomobject]@{ Key='user_id'; Label='Bot account ID'; Value=$ExistingConfig.user_id; Secret=$false },
-        [pscustomobject]@{ Key='access_token'; Label='Bot access token'; Value=''; Secret=$true },
-        [pscustomobject]@{ Key='room_id'; Label='Private room ID'; Value=$ExistingConfig.room_id; Secret=$false },
+        [pscustomobject]@{ Key='user_id'; Label='Bot Matrix account ID'; Value=$ExistingConfig.user_id; Secret=$false },
+        [pscustomobject]@{ Key='bot_password'; Label='Bot account password'; Value=''; Secret=$true },
         [pscustomobject]@{ Key='allowed_user_id'; Label='Your Element X account ID'; Value=$ExistingConfig.allowed_user_id; Secret=$false }
     )
-    $y = 65
+    $y = 75
     foreach ($row in $rows) {
         $label = New-Object System.Windows.Forms.Label
         $label.Text = $row.Label
@@ -73,7 +119,7 @@ function Show-MatrixSetupDialog($ExistingConfig) {
         $label.Size = [System.Drawing.Size]::new(175, 22)
         $box = New-Object System.Windows.Forms.TextBox
         $box.Location = [System.Drawing.Point]::new(205, $y)
-        $box.Size = [System.Drawing.Size]::new(365, 25)
+        $box.Size = [System.Drawing.Size]::new(390, 25)
         $box.Text = [string]$row.Value
         if ($row.Secret) { $box.UseSystemPasswordChar = $true }
         $form.Controls.Add($label)
@@ -84,60 +130,89 @@ function Show-MatrixSetupDialog($ExistingConfig) {
     $script:MatrixDialogFields = $fields
     $script:MatrixDialogExisting = $ExistingConfig
     $script:MatrixDialogForm = $form
+    $script:MatrixDialogResult = $null
+    $status = New-Object System.Windows.Forms.Label
+    $status.Text = 'Create the bot account in Element X first if you do not have one yet.'
+    $status.Location = [System.Drawing.Point]::new(22, 250)
+    $status.Size = [System.Drawing.Size]::new(590, 32)
+    $status.ForeColor = [System.Drawing.Color]::FromArgb(80, 80, 80)
+    $form.Controls.Add($status)
 
-    $save = New-Object System.Windows.Forms.Button
-    $save.Text = 'Save and continue'
-    $save.Location = [System.Drawing.Point]::new(330, 290)
-    $save.Size = [System.Drawing.Size]::new(145, 34)
-    $save.Add_Click({
+    $connect = New-Object System.Windows.Forms.Button
+    $connect.Text = 'Connect account'
+    $connect.Location = [System.Drawing.Point]::new(345, 295)
+    $connect.Size = [System.Drawing.Size]::new(140, 34)
+    $connect.Add_Click({
         $fields = $script:MatrixDialogFields
         $ExistingConfig = $script:MatrixDialogExisting
         $form = $script:MatrixDialogForm
-        foreach ($key in @('homeserver_url','user_id','room_id','allowed_user_id')) {
+        $status = $form.Controls | Where-Object { $_ -is [System.Windows.Forms.Label] } | Select-Object -Last 1
+        foreach ($key in @('homeserver_url','user_id','allowed_user_id')) {
             if ([string]::IsNullOrWhiteSpace($fields[$key].Text)) {
-                [void][System.Windows.Forms.MessageBox]::Show('Please fill in each account and room field. You can choose “Set up later” if you need to find these details first.', 'A few details are missing', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                [void][System.Windows.Forms.MessageBox]::Show('Fill in the homeserver and both Matrix account IDs, or choose “Set up later”.', 'A few details are missing', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
                 return
             }
         }
-        $token = $fields['access_token'].Text.Trim()
-        if (-not $token) { $token = [string]$ExistingConfig.access_token }
-        if ([string]::IsNullOrWhiteSpace($token) -or $token -eq 'PASTE_A_MATRIX_ACCESS_TOKEN_HERE' -or $token -match '^PASTE_') {
-            [void][System.Windows.Forms.MessageBox]::Show('Add the bot access token, or choose “Set up later”.', 'Access token needed', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ([string]::IsNullOrWhiteSpace($fields['bot_password'].Text)) {
+            [void][System.Windows.Forms.MessageBox]::Show('Enter the bot account password, or choose “Set up later”.', 'Bot password needed', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
             return
         }
-        $form.DialogResult = [System.Windows.Forms.DialogResult]::OK
-        $form.Close()
+        $home = $fields['homeserver_url'].Text.Trim().TrimEnd('/')
+        if ($home -notmatch '^https://') {
+            [void][System.Windows.Forms.MessageBox]::Show('Use the secure https:// address for your Matrix homeserver.', 'Check the homeserver address', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+            return
+        }
+        $status.Text = 'Signing in to your Matrix homeserver...'
+        $form.Enabled = $false
+        [System.Windows.Forms.Application]::DoEvents()
+        try {
+            $loginBody = @{
+                type = 'm.login.password'
+                identifier = @{ type = 'm.id.user'; user = $fields['user_id'].Text.Trim() }
+                password = $fields['bot_password'].Text
+                initial_device_display_name = 'Vault Bot'
+            } | ConvertTo-Json -Depth 5
+            $login = Invoke-RestMethod -Uri "$home/_matrix/client/v3/login" -Method Post -ContentType 'application/json' -Body $loginBody -TimeoutSec 45
+            if (-not $login.access_token -or -not $login.user_id) { throw 'The homeserver did not return a usable Matrix login.' }
+            $script:MatrixDialogResult = [pscustomobject]@{
+                homeserver_url = $home
+                user_id = [string]$login.user_id
+                access_token = [string]$login.access_token
+                room_id = ''
+                allowed_user_id = $fields['allowed_user_id'].Text.Trim()
+            }
+            $fields['bot_password'].Clear()
+            $form.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $form.Close()
+        } catch {
+            $fields['bot_password'].Clear()
+            $form.Enabled = $true
+            $status.Text = 'Sign-in did not work. Check the account details, or choose Set up later.'
+            [void][System.Windows.Forms.MessageBox]::Show('Vault Bot could not sign in. Check the homeserver, account ID, and password. Some homeservers require single sign-on; in that case, choose “Set up later” and add an access token to matrix_config.json.', 'Could not connect', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        }
     })
     $later = New-Object System.Windows.Forms.Button
     $later.Text = 'Set up later'
-    $later.Location = [System.Drawing.Point]::new(485, 290)
+    $later.Location = [System.Drawing.Point]::new(495, 295)
     $later.Size = [System.Drawing.Size]::new(100, 34)
-    $later.Add_Click({ $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $form.Close() })
-    $form.Controls.Add($save)
+    $later.Add_Click({ $f = $script:MatrixDialogForm; $f.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $f.Close() })
+    $form.Controls.Add($connect)
     $form.Controls.Add($later)
-    $form.AcceptButton = $save
+    $form.AcceptButton = $connect
     $form.CancelButton = $later
 
     if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
         $script:MatrixDialogFields = $null
         $script:MatrixDialogExisting = $null
         $script:MatrixDialogForm = $null
+        $script:MatrixDialogResult = $null
         return $null
     }
-    $fields = $script:MatrixDialogFields
-    $ExistingConfig = $script:MatrixDialogExisting
-    $token = $fields['access_token'].Text.Trim()
-    if (-not $token) { $token = [string]$ExistingConfig.access_token }
-    $result = [pscustomobject]@{
-        homeserver_url = $fields['homeserver_url'].Text.Trim().TrimEnd('/')
-        user_id = $fields['user_id'].Text.Trim()
-        access_token = $token
-        room_id = $fields['room_id'].Text.Trim()
-        allowed_user_id = $fields['allowed_user_id'].Text.Trim()
-    }
+    $result = $script:MatrixDialogResult
     $script:MatrixDialogFields = $null
     $script:MatrixDialogExisting = $null
     $script:MatrixDialogForm = $null
+    $script:MatrixDialogResult = $null
     return $result
 }
 
@@ -154,23 +229,38 @@ Write-Host '  VAULT BOT' -ForegroundColor Cyan
 Write-Host '  Your Obsidian vault, one chat away.' -ForegroundColor White
 Write-Host ''
 $welcome = @'
-Welcome! This setup will copy Vault Bot into your Obsidian vault, install what it needs, and download its local AI model.
+Welcome! This setup can install Obsidian, connect your Element X bot, add Vault Bot to your vault, and download its local AI model.
 
-The model is a one-time download of about 21 GB. Have a stable internet connection and at least 30 GB free on your computer.
+The AI model is a one-time download of about 21 GB. Have a stable internet connection and at least 30 GB free on your computer.
 
 Choose OK when you are ready. You can cancel safely at any prompt.
 '@
 if ([System.Windows.Forms.MessageBox]::Show($welcome, 'Welcome to Vault Bot', [System.Windows.Forms.MessageBoxButtons]::OKCancel, [System.Windows.Forms.MessageBoxIcon]::Information) -ne [System.Windows.Forms.DialogResult]::OK) { exit 0 }
 
-Write-Host 'Step 1 of 5 — Choose your Obsidian vault' -ForegroundColor Cyan
+Write-Host 'Step 1 of 6 — Install or choose Obsidian' -ForegroundColor Cyan
+$obsidianExe = Find-ObsidianExe
+if ($obsidianExe) {
+    $useExisting = [System.Windows.Forms.MessageBox]::Show("I found Obsidian here:`n$obsidianExe`n`nChoose Yes to use it, or No to open Obsidian setup and choose another install location.", 'Obsidian is already installed', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($useExisting -eq [System.Windows.Forms.DialogResult]::No) { $obsidianExe = Install-Obsidian }
+} else {
+    $installObsidian = [System.Windows.Forms.MessageBox]::Show('Obsidian is not installed yet. Install it now? Its official setup will open so you can choose the installation options and location.', 'Install Obsidian', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($installObsidian -eq [System.Windows.Forms.DialogResult]::Yes) { $obsidianExe = Install-Obsidian }
+}
+if (-not $obsidianExe) {
+    $continue = [System.Windows.Forms.MessageBox]::Show('Obsidian setup was skipped or not detected. Continue with Vault Bot anyway?', 'Obsidian is not ready yet', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    if ($continue -ne [System.Windows.Forms.DialogResult]::Yes) { exit 0 }
+}
+
+Write-Host 'Step 2 of 6 — Choose where your notes live' -ForegroundColor Cyan
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-$dialog.Description = 'Choose the folder for your Obsidian vault'
-$dialog.ShowNewFolderButton = $false
+$dialog.Description = 'Choose an existing Obsidian vault, or make a new folder for your notes'
+$dialog.ShowNewFolderButton = $true
 if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 0 }
 $VaultPath = $dialog.SelectedPath
 if (-not (Test-Path (Join-Path $VaultPath '.obsidian'))) {
-    $answer = [System.Windows.Forms.MessageBox]::Show('I could not find an .obsidian folder here. Is this still the folder you want Vault Bot to use?', 'Double-check this folder', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    $answer = [System.Windows.Forms.MessageBox]::Show('This folder is not an Obsidian vault yet. Create a new vault here? Choose No if you meant to select a different existing vault.', 'Create a vault here?', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
     if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { exit 0 }
+    New-Item -ItemType Directory -Force -Path (Join-Path $VaultPath '.obsidian') | Out-Null
 }
 
 $Source = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -179,7 +269,7 @@ $LlamaDir = Join-Path $AppData 'llama'
 $ModelDir = Join-Path $AppData 'models'
 New-Item -ItemType Directory -Force -Path $AppData,$LlamaDir,$ModelDir | Out-Null
 
-Write-Host 'Step 2 of 5 — Connect Element X (optional)' -ForegroundColor Cyan
+Write-Host 'Step 3 of 6 — Connect Element X (optional)' -ForegroundColor Cyan
 $matrixPath = Join-Path $VaultPath 'matrix_config.json'
 if (Test-Path $matrixPath) { $matrixConfig = Get-Content -Raw -LiteralPath $matrixPath | ConvertFrom-Json }
 else {
@@ -187,7 +277,7 @@ else {
     $matrixConfig = Get-Content -Raw -LiteralPath $matrixPath | ConvertFrom-Json
 }
 if (-not (Test-MatrixConfig $matrixConfig)) {
-    $connect = [System.Windows.Forms.MessageBox]::Show('Have your Matrix bot account ID, access token, private room ID, and your own Element X account ID ready? Choose Yes to enter them now, or No to finish this later.', 'Connect Element X', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    $connect = [System.Windows.Forms.MessageBox]::Show('Have you created a separate Matrix account for Vault Bot? Choose Yes to sign in to that account now. After setup, invite it to a private room in Element X and it will join automatically. Choose No to connect it later.', 'Connect Element X', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($connect -eq [System.Windows.Forms.DialogResult]::Yes) {
         $entered = Show-MatrixSetupDialog $matrixConfig
         if ($entered) {
@@ -201,7 +291,7 @@ if (-not (Test-MatrixConfig $matrixConfig)) {
     }
 }
 
-Write-Host 'Step 3 of 5 — Check Python' -ForegroundColor Cyan
+Write-Host 'Step 4 of 6 — Check Python' -ForegroundColor Cyan
 $pythonExe = Find-PythonExe
 if (-not $pythonExe) {
     $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
@@ -227,7 +317,7 @@ if (-not $pythonExe) {
 $pythonVersion = & $pythonExe -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")'
 Write-Host "Found Python $pythonVersion" -ForegroundColor Green
 
-Write-Host 'Step 4 of 5 — Install Vault Bot and its AI' -ForegroundColor Cyan
+Write-Host 'Step 5 of 6 — Install Vault Bot and its AI' -ForegroundColor Cyan
 $files = @('ask_vault.py','canvas_layout_engine.py','discover_connections.py','ingest_preprocessor.py','local_llm_engine.py','matrix_listener.py','register_scheduled_task.ps1','silent_runner.vbs','vault_pixel_companion.pyw','vault_pixel_icon.ico','vault_runtime.py','watch_inbox.ps1','windows_ocr.ps1','requirements.txt')
 foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $Source $file) -Destination (Join-Path $VaultPath $file) -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $VaultPath '_Tools') | Out-Null
@@ -282,24 +372,34 @@ if (-not $llm.PSObject.Properties['gpu_layers']) { $llm | Add-Member -NoteProper
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [System.IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 20), $utf8NoBom)
 
-Write-Host 'Step 5 of 5 — Finish up' -ForegroundColor Cyan
+Write-Host 'Step 6 of 6 — Finish up' -ForegroundColor Cyan
 if (Test-MatrixConfig $matrixConfig) {
+    $runner = Join-Path $VaultPath 'silent_runner.vbs'
+    try { Start-Process -FilePath 'wscript.exe' -ArgumentList "//B //Nologo `"$runner`"" -WorkingDirectory $VaultPath }
+    catch { Show-Warning 'Vault Bot is installed, but could not start automatically. Try opening the vault folder and double-clicking silent_runner.vbs.' }
     $startup = [System.Windows.Forms.MessageBox]::Show('Element X is configured. Start Vault Bot automatically when you sign in?', 'Start it for me', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($startup -eq [System.Windows.Forms.DialogResult]::Yes) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $VaultPath 'register_scheduled_task.ps1')
-        if ($LASTEXITCODE -ne 0) { Show-Warning 'Vault Bot is installed, but Windows could not add it to sign-in. You can run register_scheduled_task.ps1 later.' }
+        if ($LASTEXITCODE -ne 0) {
+            Show-Warning 'Vault Bot is installed, but Windows could not add it to sign-in. You can run register_scheduled_task.ps1 later.'
+        }
     }
 } else {
     $openConfig = [System.Windows.Forms.MessageBox]::Show('Vault Bot is installed. Element X is not connected yet. Would you like to open its private settings file now?', 'One last step', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($openConfig -eq [System.Windows.Forms.DialogResult]::Yes) { Start-Process notepad.exe -ArgumentList "`"$matrixPath`"" }
 }
 
-$done = @'
-Vault Bot is ready in your Obsidian vault.
+$done = @"
+Vault Bot is installed in your chosen vault.
 
-Open Element X and send a message in your private room. The local AI may take a few minutes on its first reply while it warms up.
+If you connected Element X, open a private room and invite the bot account shown below. Vault Bot will join the room. If you skipped connection, edit matrix_config.json in your vault when you are ready.
+
+Your vault folder is:
+$VaultPath
 
 The AI model runs on this computer. Your Matrix messages travel through the homeserver you chose.
-'@
-[void][System.Windows.Forms.MessageBox]::Show($done, 'Vault Bot is ready', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+Vault Bot is starting now. If you enabled automatic sign-in, it will also start when you sign in to Windows.
+"@
+$botInvite = if (Test-MatrixConfig $matrixConfig) { "`nBot account: $($matrixConfig.user_id)`nYour account: $($matrixConfig.allowed_user_id)`n`n" } else { "`n`n" }
+[void][System.Windows.Forms.MessageBox]::Show(($done -replace 'If you connected Element X,', ($botInvite + 'If you connected Element X,')), 'Vault Bot is ready', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
 Write-Host 'All done. You can close this window.' -ForegroundColor Green
