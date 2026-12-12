@@ -412,11 +412,26 @@ def dispatch_intent_routed_message(
         mark_done = params.get("mark_done", True)
         if staging_file:
             _purge_staging(staging_file)
+        target_notes = params.get("target_notes") or params.get("targets")
+        if mark_done and isinstance(target_notes, list):
+            _dispatch_complete_tasks(target_notes, room_id, homeserver_url, access_token)
+            return
         if not target_note or not task_pattern:
             send_matrix_reply(homeserver_url, access_token, room_id, "Could not determine task or note to update.")
             return
-        success, msg = toggle_task(target_note, task_pattern, mark_done=mark_done)
+        msg = toggle_task(task_pattern, target_note)
+        if mark_done and msg.startswith("Could not find an open checkbox") and _complete_task_note(target_note):
+            msg = f"Marked [[{target_note}]] completed and kept its note in your vault."
         send_matrix_reply(homeserver_url, access_token, room_id, msg)
+        return
+
+    elif action == "complete_tasks":
+        if staging_file:
+            _purge_staging(staging_file)
+        targets = params.get("target_notes") or params.get("targets") or params.get("target_note") or params.get("target")
+        if not isinstance(targets, list):
+            targets = [targets] if targets else []
+        _dispatch_complete_tasks(targets, room_id, homeserver_url, access_token)
         return
 
     elif action == "append_to_note":
@@ -438,8 +453,10 @@ def dispatch_intent_routed_message(
         if staging_file:
             _purge_staging(staging_file)
         if target_note:
-            _update_note_status_on_disk(target_note, new_status)
-            send_matrix_reply(homeserver_url, access_token, room_id, f"Updated [[{target_note}]] status to `{new_status}`.")
+            if _update_note_status_on_disk(target_note, new_status):
+                send_matrix_reply(homeserver_url, access_token, room_id, f"Updated [[{target_note}]] status to `{new_status}`.")
+            else:
+                send_matrix_reply(homeserver_url, access_token, room_id, f"I couldn't update [[{target_note}]] to `{new_status}`, so I left it unchanged.")
         else:
             send_matrix_reply(homeserver_url, access_token, room_id, "Could not identify the note to update status.")
         return
@@ -494,22 +511,57 @@ def dispatch_intent_routed_message(
             save_note_to_inbox(raw_utterance, timestamp_str, None)
         send_matrix_reply(homeserver_url, access_token, room_id, "📥 Filed that thought into your vault.")
 
-def _update_note_status_on_disk(title: str, new_status: str) -> None:
+def _note_index_entry(title: str) -> Optional[Dict[str, Any]]:
     if not os.path.exists(INDEX_FILE):
-        return
-    target_path = None
+        return None
     try:
         with open(INDEX_FILE, "r", encoding="utf-8") as f:
-            idx = json.load(f)
-        for note_t, info in idx.get("notes", {}).items():
-            if note_t.lower() == title.lower():
-                target_path = os.path.join(VAULT_ROOT, info.get("path", ""))
-                break
+            notes = json.load(f).get("notes", {})
+        target_lower = str(title or "").strip().strip("[]# ").lower()
+        for note_title, info in notes.items():
+            if note_title.lower() == target_lower:
+                return info
     except Exception as e:
-        write_log(f"[INDEX] Error reading index for status update: {e}")
+        write_log(f"[INDEX] Error resolving task note {title}: {e}")
+    return None
+
+
+def _note_path_from_index(info: Dict[str, Any]) -> Optional[str]:
+    raw_path = info.get("rel_path") or info.get("path") or info.get("full_path")
+    if not raw_path:
+        return None
+    vault_root = os.path.abspath(VAULT_ROOT)
+    target_path = os.path.abspath(raw_path if os.path.isabs(raw_path) else os.path.join(vault_root, raw_path))
+    try:
+        if os.path.commonpath([vault_root, target_path]) != vault_root:
+            return None
+    except ValueError:
+        return None
+    return target_path
+
+
+def _is_task_note(title: str) -> bool:
+    info = _note_index_entry(title)
+    if not info:
+        return False
+    note_path = _note_path_from_index(info)
+    if not note_path:
+        return False
+    rel_path = os.path.relpath(note_path, VAULT_ROOT)
+    rel_path = os.path.normcase(os.path.normpath(rel_path)).replace("/", "\\")
+    return rel_path.startswith(("01_wiki\\life\\tasks\\", "01_wiki\\life\\shopping\\"))
+
+
+def _update_note_status_on_disk(title: str, new_status: str) -> bool:
+    if new_status not in {"evergreen", "seedling", "archived", "completed"}:
+        return False
+    if not os.path.exists(INDEX_FILE):
+        return False
+    info = _note_index_entry(title)
+    target_path = _note_path_from_index(info) if info else None
 
     if not target_path or not os.path.exists(target_path):
-        return
+        return False
 
     with cross_process_vault_lock():
         try:
@@ -530,8 +582,43 @@ def _update_note_status_on_disk(title: str, new_status: str) -> None:
             with open(target_path, "w", encoding="utf-8") as f:
                 f.write(updated)
             write_log(f"[STATUS] Updated status of {title} to {new_status}")
+            return True
         except Exception as e:
             write_log(f"[STATUS] Error updating status in {target_path}: {e}")
+            return False
+
+
+def _complete_task_note(title: str) -> bool:
+    if not _is_task_note(title):
+        return False
+    return _update_note_status_on_disk(title, "completed")
+
+
+def _dispatch_complete_tasks(targets: List[Any], room_id: str, homeserver_url: str, access_token: str) -> None:
+    completed = []
+    missed = []
+    seen = set()
+    for item in targets:
+        if isinstance(item, dict):
+            title = item.get("target_note") or item.get("target") or item.get("title")
+        else:
+            title = item
+        title = str(title or "").strip().strip("[]# ")
+        if not title or title.lower() in seen:
+            continue
+        seen.add(title.lower())
+        if _complete_task_note(title):
+            completed.append(title)
+        else:
+            missed.append(title)
+
+    if completed:
+        reply = "Marked completed and kept these task notes: " + ", ".join(f"[[{title}]]" for title in completed) + "."
+        if missed:
+            reply += " I couldn't confirm these as task notes, so I left them unchanged: " + ", ".join(f"[[{title}]]" for title in missed) + "."
+    else:
+        reply = "I couldn't match those to task notes, so I left your vault unchanged."
+    send_matrix_reply(homeserver_url, access_token, room_id, reply)
 
 # -----------------------------------------------------------------------------
 # Background Workers

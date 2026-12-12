@@ -1279,6 +1279,8 @@ def orchestrate_conversational_turn(
         "- Treat a user's short reply as a continuation when it plausibly answers or reacts to your most recent message. Resolve its intent from that context; do not file it as a new thought merely because it is a statement.\n"
         "- If the user is responding to your question, confirmation request, or connectivity check, answer conversationally and do not create a note unless they clearly add that intent.\n"
         "- Respect the user's stated intent not to save or file. Never emit create_note when the user says the content is only a test or should not be kept.\n"
+        "- When the user says one or more task items you just listed are finished, resolve every referenced wikilink from the recent conversation and emit one complete_tasks action with all their note titles. Keep the notes and mark them completed; do not delete them.\n"
+        "- Use toggle_task only for an actual unchecked Markdown checkbox. For task notes without checkboxes, use complete_tasks with the note titles.\n"
         "- File a thought when the dialogue makes clear that the user is capturing it for later, or when it is a standalone personal thought, fact, topic, or task with no stronger conversational meaning.\n"
         "- When meaning remains uncertain, ask a brief clarifying question and return an empty actions array. Never guess a file action.\n"
         "- Return an empty actions array for ordinary conversation that does not need vault operations.\n"
@@ -1288,6 +1290,10 @@ def orchestrate_conversational_turn(
         "Examples:\n"
         "User: What did I look into yesterday, and remind me to test dead time on the inverter driver\n"
         'JSON: {"conversational_reply": "Checking yesterday notes and saving task.", "actions": [{"type": "query_vault", "query": "What did I look into yesterday"}, {"type": "create_note", "content": "Test dead time on the inverter driver", "topic_l1": "Life", "topic_l2": "Tasks", "note_mode": "Actionable Task / Next Step"}]}'
+        "\n\n"
+        "Recent conversation: assistant listed two task notes, [[Task One]] and [[Task Two]].\n"
+        "Current user: I finished both of those.\n"
+        '{"conversational_reply":"Marked both tasks complete and kept their notes.","actions":[{"type":"complete_tasks","target_notes":["Task One","Task Two"]}]}'
         "\n\n"
         "Recent conversation:\nassistant: Send the words 'Element X is connected' as a test; do not save it.\n"
         "Current user: Element X is connected.\n"
@@ -1302,8 +1308,9 @@ def orchestrate_conversational_turn(
         "Allowed action types:\n"
         "- delete_last: delete the most recently filed note only when explicitly requested\n"
         "- toggle_task: target_note, task_pattern, mark_done\n"
+        "- complete_tasks: target_notes array of task-note titles to mark completed without deleting\n"
         "- append_to_note: target_note, content, header optional\n"
-        "- update_note_status: target note title, new_status (evergreen|seedling|archived)\n"
+        "- update_note_status: target note title, new_status (evergreen|seedling|archived|completed)\n"
         "- query_vault: query string\n"
         "- create_note: distilled content, topic_l1, topic_l2, note_mode\n\n"
         'Output ONLY this JSON (no markdown, no extra text):\n'
@@ -1336,7 +1343,7 @@ def orchestrate_conversational_turn(
         if not isinstance(actions, list):
             return None
         allowed_types = {
-            "delete_last", "toggle_task", "append_to_note", "update_note_status", "query_vault", "create_note"
+            "delete_last", "toggle_task", "complete_tasks", "append_to_note", "update_note_status", "query_vault", "create_note"
         }
         if any(not isinstance(action, dict) or action.get("type") not in allowed_types for action in actions):
             return None

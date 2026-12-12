@@ -202,6 +202,11 @@ def index_vault() -> List[Dict[str, Any]]:
             if st_match:
                 epistemic_status = st_match.group(1).strip()
 
+            note_status = ""
+            note_status_match = re.search(r"(?m)^status:\s*([^\r\n]+)", content)
+            if note_status_match:
+                note_status = note_status_match.group(1).strip().strip("'\"").lower()
+
             created_date = ""
             cr_match = re.search(r"created:\s*([^\r\n]+)", content)
             if cr_match:
@@ -225,6 +230,7 @@ def index_vault() -> List[Dict[str, Any]]:
                 "created_date": created_date or datetime.fromtimestamp(mtime).strftime("%Y-%m-%d"),
                 "domain": domain_rel if domain_rel != "." else "General",
                 "epistemic_status": epistemic_status,
+                "note_status": note_status,
                 "summary": summary or "No summary available.",
                 "principles": principles[:3],
                 "personal_context": personal_context,
@@ -793,6 +799,28 @@ def query_vault(
     # Filter out ambient noise / empty test stubs
     noise_titles = {"Test Memo", "Voice Memo Ambient Noise", "That Last Voice Memo Was Not Meant To", "test delta ingest", "Automated Vault Voice & Intake Verification", "Automated Voice Intake Pipeline Testing"}
     filtered_corpus = [d for d in corpus if d["title"] not in noise_titles]
+
+    # Keep completed task notes searchable for history, but out of requests for current to-dos.
+    active_task_request = any(re.search(pat, q_lower) for pat in (
+        r"\b(?:need|needed)\s+to\s+(?:take\s+care\s+of|get|do|finish)\b",
+        r"\bon\s+(?:my|the)\s+(?:to[- ]?do\s+)?list\b",
+        r"\b(?:things?|items?|tasks?)\b.{0,100}\b(?:left\s+to\s+do|get\s+done|need(?:ed)?\s+to)\b",
+    ))
+    completed_task_request = any(re.search(pat, q_lower) for pat in (
+        r"\b(?:completed|finished|done)\s+(?:tasks?|items?|things?)\b",
+        r"\bwhat\s+have\s+i\s+(?:completed|finished|done)\b",
+    ))
+    if active_task_request and not completed_task_request:
+        filtered_corpus = [
+            doc for doc in filtered_corpus
+            if not (
+                doc.get("note_status") in {"completed", "archived"}
+                and (
+                    doc.get("domain", "").lower().startswith(("life/tasks", "life/shopping"))
+                    or {tag.lower() for tag in doc.get("tags", [])} & {"tasks", "shopping"}
+                )
+            )
+        ]
 
     # =========================================================================
     # Phase A: Universal Temporal Grounding
