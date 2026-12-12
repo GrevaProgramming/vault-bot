@@ -19,7 +19,7 @@ Your AI runs on your computer. Your notes stay in your vault, and your messages 
 1. Download the [latest ZIP](https://github.com/GrevaProgramming/vault-bot/archive/refs/heads/main.zip) and unzip it.
 2. Double-click **Install Vault Bot.bat**.
 3. If Obsidian is not installed, choose **Install**. Its official Windows setup opens so you can choose its available install options and location.
-4. Choose an existing vault folder, or make a new folder for your notes. Vault Bot keeps its app files in that vault; the AI model lives separately under your Windows app data.
+4. If Obsidian already has a vault, setup uses it automatically when there is only one. If it finds several, it offers the most recently opened one first. If you have no vault yet, setup offers the default `Documents\Obsidian` location, with an option to choose another folder. Vault Bot keeps its app files in that vault; the AI model lives separately under your Windows app data.
 5. Connect Element X in the setup, or choose **Set up later**. When the setup finishes, invite the bot to a private room.
 
 The installer handles Python, the app dependencies, and the local AI model. The model download is about 21 GB and can take a while.

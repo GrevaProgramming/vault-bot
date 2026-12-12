@@ -41,6 +41,28 @@ function Test-MatrixConfig($Config) {
     $token = [string]$Config.access_token
     return ([bool]$Config.homeserver_url -and [bool]$Config.user_id -and [bool]$Config.allowed_user_id -and $token -and $token -ne 'PASTE_A_MATRIX_ACCESS_TOKEN_HERE' -and $token -notmatch '^PASTE_')
 }
+function Get-ObsidianVaults {
+    $paths = New-Object System.Collections.Generic.List[object]
+    $registry = Join-Path $env:APPDATA 'Obsidian\obsidian.json'
+    if (Test-Path -LiteralPath $registry) {
+        try {
+            $state = Get-Content -Raw -LiteralPath $registry | ConvertFrom-Json
+            foreach ($entry in $state.vaults.PSObject.Properties) {
+                $vaultPath = [string]$entry.Value.path
+                if ($vaultPath -and (Test-Path -LiteralPath $vaultPath -PathType Container)) {
+                    $paths.Add([pscustomobject]@{ Path=(Resolve-Path -LiteralPath $vaultPath).Path; Timestamp=[double]$entry.Value.ts })
+                }
+            }
+        } catch { }
+    }
+    $documents = [Environment]::GetFolderPath('MyDocuments')
+    foreach ($candidate in @((Join-Path $documents 'Obsidian'), (Join-Path $documents 'Obsidian Vault'))) {
+        if ((Test-Path -LiteralPath (Join-Path $candidate '.obsidian')) -and -not ($paths.Path -contains (Resolve-Path -LiteralPath $candidate).Path)) {
+            $paths.Add([pscustomobject]@{ Path=(Resolve-Path -LiteralPath $candidate).Path; Timestamp=0 })
+        }
+    }
+    return @($paths | Sort-Object -Property Timestamp -Descending)
+}
 function Find-ObsidianExe {
     $keys = @(
         'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -237,11 +259,11 @@ Choose OK when you are ready. You can cancel safely at any prompt.
 '@
 if ([System.Windows.Forms.MessageBox]::Show($welcome, 'Welcome to Vault Bot', [System.Windows.Forms.MessageBoxButtons]::OKCancel, [System.Windows.Forms.MessageBoxIcon]::Information) -ne [System.Windows.Forms.DialogResult]::OK) { exit 0 }
 
-Write-Host 'Step 1 of 6 — Install or choose Obsidian' -ForegroundColor Cyan
+Write-Host 'Step 1 of 6 — Check Obsidian' -ForegroundColor Cyan
+$knownVaults = @(Get-ObsidianVaults)
 $obsidianExe = Find-ObsidianExe
 if ($obsidianExe) {
-    $useExisting = [System.Windows.Forms.MessageBox]::Show("I found Obsidian here:`n$obsidianExe`n`nChoose Yes to use it, or No to open Obsidian setup and choose another install location.", 'Obsidian is already installed', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-    if ($useExisting -eq [System.Windows.Forms.DialogResult]::No) { $obsidianExe = Install-Obsidian }
+    Write-Host "Found Obsidian at $obsidianExe" -ForegroundColor Green
 } else {
     $installObsidian = [System.Windows.Forms.MessageBox]::Show('Obsidian is not installed yet. Install it now? Its official setup will open so you can choose the installation options and location.', 'Install Obsidian', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($installObsidian -eq [System.Windows.Forms.DialogResult]::Yes) { $obsidianExe = Install-Obsidian }
@@ -251,14 +273,40 @@ if (-not $obsidianExe) {
     if ($continue -ne [System.Windows.Forms.DialogResult]::Yes) { exit 0 }
 }
 
-Write-Host 'Step 2 of 6 — Choose where your notes live' -ForegroundColor Cyan
-$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-$dialog.Description = 'Choose an existing Obsidian vault, or make a new folder for your notes'
-$dialog.ShowNewFolderButton = $true
-if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 0 }
-$VaultPath = $dialog.SelectedPath
-if (-not (Test-Path (Join-Path $VaultPath '.obsidian'))) {
-    $answer = [System.Windows.Forms.MessageBox]::Show('This folder is not an Obsidian vault yet. Create a new vault here? Choose No if you meant to select a different existing vault.', 'Create a vault here?', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+Write-Host 'Step 2 of 6 — Choose your vault' -ForegroundColor Cyan
+$VaultPath = $null
+$makeDefaultVault = $false
+if ($knownVaults.Count -eq 1) {
+    $VaultPath = $knownVaults[0].Path
+    Write-Host "Using your Obsidian vault: $VaultPath" -ForegroundColor Green
+} elseif ($knownVaults.Count -gt 1) {
+    $recentVault = $knownVaults[0].Path
+    $useRecent = [System.Windows.Forms.MessageBox]::Show("I found $($knownVaults.Count) Obsidian vaults. Use the most recently opened one?`n`n$recentVault`n`nChoose No to pick a different vault.", 'Choose your vault', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($useRecent -eq [System.Windows.Forms.DialogResult]::Yes) { $VaultPath = $recentVault }
+}
+if (-not $VaultPath) {
+    $documents = [Environment]::GetFolderPath('MyDocuments')
+    $defaultVault = Join-Path $documents 'Obsidian'
+    if ($knownVaults.Count -eq 0) {
+        $useDefault = [System.Windows.Forms.MessageBox]::Show("I couldn't find an existing vault. Create one at the default location?`n`n$defaultVault`n`nChoose No to pick another folder.", 'Create your Obsidian vault', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($useDefault -eq [System.Windows.Forms.DialogResult]::Yes) {
+            $VaultPath = $defaultVault
+            $makeDefaultVault = $true
+        }
+    }
+    if (-not $VaultPath) {
+        $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dialog.Description = 'Choose the folder for your Obsidian vault'
+        $dialog.ShowNewFolderButton = $true
+        if (Test-Path -LiteralPath $defaultVault) { $dialog.SelectedPath = $defaultVault } else { $dialog.SelectedPath = $documents }
+        if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 0 }
+        $VaultPath = $dialog.SelectedPath
+    }
+}
+if ($makeDefaultVault) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $VaultPath '.obsidian') | Out-Null
+} elseif (-not (Test-Path (Join-Path $VaultPath '.obsidian'))) {
+    $answer = [System.Windows.Forms.MessageBox]::Show('This folder is not an Obsidian vault yet. Create a new vault here?', 'Create a vault here?', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
     if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { exit 0 }
     New-Item -ItemType Directory -Force -Path (Join-Path $VaultPath '.obsidian') | Out-Null
 }
