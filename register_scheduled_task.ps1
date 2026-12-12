@@ -5,6 +5,18 @@ $taskName = "Obsidian Inbox Watcher"
 $vaultPath = $PSScriptRoot
 $vbsPath = Join-Path $vaultPath "silent_runner.vbs"
 
+$existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+if ($existing) {
+    $actionMatches = $existing.Actions | Where-Object {
+        $_.Execute -match '(^|\\|/)wscript\.exe$' -and $_.Arguments -like "*$vbsPath*"
+    }
+    $hasLogonTrigger = $existing.Triggers | Where-Object { $_.CimClass.CimClassName -match 'LogonTrigger' }
+    if ($actionMatches -and $hasLogonTrigger) {
+        Write-Host "The existing sign-in task already launches this Vault Bot." -ForegroundColor Green
+        exit 0
+    }
+}
+
 Write-Host "Configuring Scheduled Task: '$taskName'..."
 
 $action = New-ScheduledTaskAction `
