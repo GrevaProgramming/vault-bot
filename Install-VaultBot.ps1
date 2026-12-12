@@ -21,17 +21,31 @@ function Find-PythonExe {
             }
         }
     }
+    $managedRoot = Join-Path $env:LOCALAPPDATA 'Python'
+    if (Test-Path -LiteralPath $managedRoot) {
+        foreach ($runtime in (Get-ChildItem -LiteralPath $managedRoot -Directory -Filter 'pythoncore-*' -ErrorAction SilentlyContinue)) {
+            $candidates.Add((Join-Path $runtime.FullName 'python.exe'))
+        }
+        $candidates.Add((Join-Path $managedRoot 'bin\python.exe'))
+    }
     foreach ($version in @('314','313','312','311')) {
         $candidates.Add((Join-Path $env:LOCALAPPDATA "Programs\Python\Python$version\python.exe"))
         if ($env:ProgramFiles) { $candidates.Add((Join-Path $env:ProgramFiles "Python$version\python.exe")) }
     }
-    $command = Get-Command python.exe -ErrorAction SilentlyContinue
-    if ($command -and $command.Source -notmatch '\\WindowsApps\\') { $candidates.Add($command.Source) }
+    foreach ($command in (Get-Command python.exe -All -ErrorAction SilentlyContinue)) {
+        if ($command.Source -and $command.Source -notmatch '\\WindowsApps\\') { $candidates.Add($command.Source) }
+    }
+    foreach ($command in (Get-Command pythonw.exe -All -ErrorAction SilentlyContinue)) {
+        if ($command.Source -and $command.Source -notmatch '\\WindowsApps\\') {
+            $pythonExe = Join-Path (Split-Path -Parent $command.Source) 'python.exe'
+            $candidates.Add($pythonExe)
+        }
+    }
     foreach ($candidate in ($candidates | Select-Object -Unique)) {
         if (-not (Test-Path -LiteralPath $candidate)) { continue }
         try {
             $version = & $candidate -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>$null
-            if ($version -in @('3.11','3.12','3.13','3.14')) { return $candidate }
+            if ($version -match '^3\.(\d+)$' -and [int]$Matches[1] -ge 10) { return $candidate }
         } catch { }
     }
     return $null
