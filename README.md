@@ -4,7 +4,7 @@ A local-first assistant for an Obsidian vault. It captures notes and audio, sear
 
 ## Conversational model
 
-The default model is **Qwen3.6-35B-A3B, Q4_K_M GGUF**. It is a much larger instruction model than the previous Qwen2.5 3B model, with a reasoning mode suited to follow-up intent and multi-step questions. CPU inference is intentionally supported; answers can take minutes. The quantized file is about 20.5 GB, so allow at least 30 GB free for model and runtime files. The first request waits up to four minutes for a cold model load.
+The default model is **Qwen3.6-35B-A3B, Q4_K_M GGUF**. It is a much larger instruction model than the previous Qwen2.5 3B model, with a reasoning mode suited to follow-up intent and multi-step questions. CPU inference is intentionally supported; answers can take minutes. The quantized file is about 20.5 GB, so allow at least 30 GB free for model and runtime files. The first request waits up to four minutes for a cold model load. The `local_llm.gpu_layers` setting controls llama.cpp Vulkan offload (`0` keeps it CPU-only; raise it only when the system GPU and shared memory support the model).
 
 ## Install on Windows
 

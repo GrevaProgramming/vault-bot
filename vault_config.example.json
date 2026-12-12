@@ -10,6 +10,7 @@
     "threads": 8,
     "context_size": 8192,
     "timeout_seconds": 300,
-    "startup_timeout_seconds": 240
+    "startup_timeout_seconds": 240,
+    "gpu_layers": 0
   }
 }

@@ -1109,7 +1109,7 @@ class VaultPixelCompanion:
                     with open(STATE_PATH, "r", encoding="utf-8") as f:
                         st = json.load(f)
                     age = time.time() - st.get("timestamp", 0)
-                    if st.get("status") == "working" and age < 30:
+                    if st.get("status") == "working" and age < 600:
                         rt_status = "working"
                     rt_detail = st.get("detail") or rt_detail
                 except Exception:

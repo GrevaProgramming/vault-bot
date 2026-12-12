@@ -504,7 +504,7 @@ def ensure_tiny_llm_server() -> Optional[str]:
                 "-ub", "128",
                 "-t", threads,
                 "-tb", threads,
-                "-ngl", "0"  # CPU-only on E-cores: zero GPU VRAM/compute impact
+                "-ngl", str(cfg.get("gpu_layers", 0))
             ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

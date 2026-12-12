@@ -72,6 +72,7 @@ try:
         execute_delete_last_note,
         is_llm_configured_on_demand,
         llm_task_session,
+        update_runtime_state,
     )
     from ask_vault import query_vault, load_query_session, append_conversation_turn
 except ImportError as e:
@@ -536,8 +537,12 @@ def _update_note_status_on_disk(title: str, new_status: str) -> None:
 # Background Workers
 # -----------------------------------------------------------------------------
 def _bg_process_text_note(text: str, timestamp_str: str, staging_path: str, room_id: str, homeserver_url: str, access_token: str) -> None:
-    with llm_task_session("mx_text"):
-        _bg_process_text_note_inner(text, timestamp_str, staging_path, room_id, homeserver_url, access_token)
+    update_runtime_state("working", "Reasoning about your Matrix message...")
+    try:
+        with llm_task_session("mx_text"):
+            _bg_process_text_note_inner(text, timestamp_str, staging_path, room_id, homeserver_url, access_token)
+    finally:
+        update_runtime_state("listening", "Listening for Matrix messages")
 
 
 def _bg_process_text_note_inner(text: str, timestamp_str: str, staging_path: str, room_id: str, homeserver_url: str, access_token: str) -> None:
@@ -579,8 +584,12 @@ def _bg_process_text_note_inner(text: str, timestamp_str: str, staging_path: str
         write_log(f"[BG_TEXT ERROR] Could not ask for intent clarification: {e}")
 
 def _bg_process_voice(audio_path: str, timestamp_str: str, room_id: str, homeserver_url: str, access_token: str, event_id: Optional[str] = None) -> None:
-    with llm_task_session("mx_voice"):
-        _bg_process_voice_inner(audio_path, timestamp_str, room_id, homeserver_url, access_token, event_id=event_id)
+    update_runtime_state("working", "Transcribing and reasoning about your voice message...")
+    try:
+        with llm_task_session("mx_voice"):
+            _bg_process_voice_inner(audio_path, timestamp_str, room_id, homeserver_url, access_token, event_id=event_id)
+    finally:
+        update_runtime_state("listening", "Listening for Matrix messages")
 
 
 def _bg_process_voice_inner(audio_path: str, timestamp_str: str, room_id: str, homeserver_url: str, access_token: str, event_id: Optional[str] = None) -> None:
