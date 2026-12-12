@@ -44,7 +44,7 @@ function Find-PythonExe {
     foreach ($candidate in ($candidates | Select-Object -Unique)) {
         if (-not (Test-Path -LiteralPath $candidate)) { continue }
         try {
-            $version = & $candidate -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>$null
+            $version = & $candidate -c 'import sys; print(chr(46).join(map(str, sys.version_info[:2])))' 2>$null
             if ($version -match '^3\.(\d+)$' -and [int]$Matches[1] -ge 10) { return $candidate }
         } catch { }
     }
@@ -376,7 +376,7 @@ if (-not $pythonExe) {
     Start-Process 'https://www.python.org/downloads/windows/'
     throw 'Python 3.11–3.14 is needed. Install it, then double-click the installer again.'
 }
-$pythonVersion = & $pythonExe -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")'
+$pythonVersion = & $pythonExe -c 'import sys; print(chr(46).join(map(str, sys.version_info[:2])))'
 Write-Host "Found Python $pythonVersion" -ForegroundColor Green
 
 Write-Host 'Step 5 of 6 — Install Vault Bot and its AI' -ForegroundColor Cyan
