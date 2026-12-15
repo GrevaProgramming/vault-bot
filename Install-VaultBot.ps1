@@ -1,6 +1,6 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 $ErrorActionPreference = 'Stop'
-$ProgressPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -126,7 +126,7 @@ function Install-Obsidian {
     $asset = $release.assets | Where-Object { $_.name -match '^Obsidian-\d+\.\d+\.\d+\.exe$' } | Select-Object -First 1
     if (-not $asset) { throw 'I could not find the official Windows installer on the Obsidian releases page.' }
     $installer = Join-Path $env:TEMP $asset.name
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $installer
+    Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $installer
     if ($asset.digest -match '^sha256:(?<hash>[0-9a-fA-F]{64})$') {
         $expectedHash = $Matches.hash
         $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
@@ -141,7 +141,10 @@ function Show-MatrixSetupDialog($ExistingConfig) {
     $form = New-Object System.Windows.Forms.Form
     $form.Text = 'Connect your Element X bot'
     $form.StartPosition = 'CenterScreen'
-    $form.Size = [System.Drawing.Size]::new(650, 400)
+    $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
+    $form.AutoSize = $true
+    $form.AutoSizeMode = [System.Windows.Forms.AutoSizeMode]::GrowAndShrink
+    $form.Padding = [System.Windows.Forms.Padding]::new(16)
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $form.MaximizeBox = $false
     $form.MinimizeBox = $false
@@ -149,26 +152,26 @@ function Show-MatrixSetupDialog($ExistingConfig) {
 
     $intro = New-Object System.Windows.Forms.Label
     $intro.Text = 'Create a separate Matrix account for the bot in Element X first. Enter that account below. In Element X, open your profile to find your own Matrix ID. The bot password is sent securely to its homeserver and is not saved.'
-    $intro.Location = [System.Drawing.Point]::new(20, 15)
-    $intro.Size = [System.Drawing.Size]::new(590, 44)
+    $intro.Location = [System.Drawing.Point]::new(16, 14)
+    $intro.Size = [System.Drawing.Size]::new(610, 46)
     $form.Controls.Add($intro)
 
     $fields = @{}
     $rows = @(
-        [pscustomobject]@{ Key='homeserver_url'; Label='Homeserver URL'; Value=$(if ($ExistingConfig.homeserver_url) { $ExistingConfig.homeserver_url } else { 'https://matrix.org' }); Secret=$false },
-        [pscustomobject]@{ Key='user_id'; Label='Bot Matrix account ID'; Value=$ExistingConfig.user_id; Secret=$false },
+        [pscustomobject]@{ Key='homeserver_url'; Label='Homeserver (e.g. https://matrix.org)'; Value=$(if ($ExistingConfig.homeserver_url) { $ExistingConfig.homeserver_url } else { 'https://matrix.org' }); Secret=$false },
+        [pscustomobject]@{ Key='user_id'; Label='Bot ID (e.g. @my_bot:matrix.org)'; Value=$ExistingConfig.user_id; Secret=$false },
         [pscustomobject]@{ Key='bot_password'; Label='Bot account password'; Value=''; Secret=$true },
-        [pscustomobject]@{ Key='allowed_user_id'; Label='Your Element X account ID'; Value=$ExistingConfig.allowed_user_id; Secret=$false }
+        [pscustomobject]@{ Key='allowed_user_id'; Label='Your ID (e.g. @you:matrix.org)'; Value=$ExistingConfig.allowed_user_id; Secret=$false }
     )
     $y = 75
     foreach ($row in $rows) {
         $label = New-Object System.Windows.Forms.Label
         $label.Text = $row.Label
-        $label.Location = [System.Drawing.Point]::new(22, ($y + 4))
-        $label.Size = [System.Drawing.Size]::new(175, 22)
+        $label.Location = [System.Drawing.Point]::new(18, ($y + 4))
+        $label.Size = [System.Drawing.Size]::new(215, 22)
         $box = New-Object System.Windows.Forms.TextBox
-        $box.Location = [System.Drawing.Point]::new(205, $y)
-        $box.Size = [System.Drawing.Size]::new(390, 25)
+        $box.Location = [System.Drawing.Point]::new(238, $y)
+        $box.Size = [System.Drawing.Size]::new(386, 25)
         $box.Text = [string]$row.Value
         if ($row.Secret) { $box.UseSystemPasswordChar = $true }
         $form.Controls.Add($label)
@@ -182,14 +185,14 @@ function Show-MatrixSetupDialog($ExistingConfig) {
     $script:MatrixDialogResult = $null
     $status = New-Object System.Windows.Forms.Label
     $status.Text = 'Create the bot account in Element X first if you do not have one yet.'
-    $status.Location = [System.Drawing.Point]::new(22, 250)
-    $status.Size = [System.Drawing.Size]::new(590, 32)
+    $status.Location = [System.Drawing.Point]::new(18, 250)
+    $status.Size = [System.Drawing.Size]::new(606, 32)
     $status.ForeColor = [System.Drawing.Color]::FromArgb(80, 80, 80)
     $form.Controls.Add($status)
 
     $connect = New-Object System.Windows.Forms.Button
     $connect.Text = 'Connect account'
-    $connect.Location = [System.Drawing.Point]::new(345, 295)
+    $connect.Location = [System.Drawing.Point]::new(374, 295)
     $connect.Size = [System.Drawing.Size]::new(140, 34)
     $connect.Add_Click({
         $fields = $script:MatrixDialogFields
@@ -206,8 +209,12 @@ function Show-MatrixSetupDialog($ExistingConfig) {
             [void][System.Windows.Forms.MessageBox]::Show('Enter the bot account password, or choose “Set up later”.', 'Bot password needed', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
             return
         }
-        $home = $fields['homeserver_url'].Text.Trim().TrimEnd('/')
-        if ($home -notmatch '^https://') {
+        $homeUrl = $fields['homeserver_url'].Text.Trim().TrimEnd('/')
+        if ($homeUrl -and $homeUrl -notmatch '^[a-zA-Z]+://') {
+            $homeUrl = "https://$homeUrl"
+            $fields['homeserver_url'].Text = $homeUrl
+        }
+        if ($homeUrl -notmatch '^https://') {
             [void][System.Windows.Forms.MessageBox]::Show('Use the secure https:// address for your Matrix homeserver.', 'Check the homeserver address', [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Warning)
             return
         }
@@ -221,10 +228,10 @@ function Show-MatrixSetupDialog($ExistingConfig) {
                 password = $fields['bot_password'].Text
                 initial_device_display_name = 'Vault Bot'
             } | ConvertTo-Json -Depth 5
-            $login = Invoke-RestMethod -Uri "$home/_matrix/client/v3/login" -Method Post -ContentType 'application/json' -Body $loginBody -TimeoutSec 45
+            $login = Invoke-RestMethod -Uri "$homeUrl/_matrix/client/v3/login" -Method Post -ContentType 'application/json' -Body $loginBody -TimeoutSec 45
             if (-not $login.access_token -or -not $login.user_id) { throw 'The homeserver did not return a usable Matrix login.' }
             $script:MatrixDialogResult = [pscustomobject]@{
-                homeserver_url = $home
+                homeserver_url = $homeUrl
                 user_id = [string]$login.user_id
                 access_token = [string]$login.access_token
                 room_id = ''
@@ -242,7 +249,7 @@ function Show-MatrixSetupDialog($ExistingConfig) {
     })
     $later = New-Object System.Windows.Forms.Button
     $later.Text = 'Set up later'
-    $later.Location = [System.Drawing.Point]::new(495, 295)
+    $later.Location = [System.Drawing.Point]::new(524, 295)
     $later.Size = [System.Drawing.Size]::new(100, 34)
     $later.Add_Click({ $f = $script:MatrixDialogForm; $f.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $f.Close() })
     $form.Controls.Add($connect)
@@ -330,17 +337,58 @@ if (-not $VaultPath) {
         $VaultPath = $dialog.SelectedPath
     }
 }
-$modelPath = Join-Path (Join-Path $env:LOCALAPPDATA 'VaultBot') 'models\Qwen3.6-35B-A3B-Q4_K_M.gguf'
+$Source = Split-Path -Parent $MyInvocation.MyCommand.Path
+$AppData = Join-Path $env:LOCALAPPDATA 'VaultBot'
+$LlamaDir = Join-Path $AppData 'llama'
+$ModelDir = Join-Path $AppData 'models'
+$modelPath = Join-Path $ModelDir 'Qwen3.6-35B-A3B-Q4_K_M.gguf'
+$customServerExe = $null
+
+$configPath = Join-Path $VaultPath 'vault_config.json'
+$existingConfig = $null
+if (Test-Path -LiteralPath $configPath) {
+    try {
+        $existingConfig = Get-Content -Raw -LiteralPath $configPath | ConvertFrom-Json
+        $existingModel = [string]$existingConfig.local_llm.model_path
+        if ($existingModel -and (Test-Path -LiteralPath $existingModel -PathType Leaf)) {
+            if ((Get-Item -LiteralPath $existingModel).Length -ge 1GB) {
+                $modelPath = $existingModel
+                $ModelDir = Split-Path -Parent $modelPath
+            }
+        }
+        $existingRunner = [string]$existingConfig.local_llm.server_exe
+        if ($existingRunner -and (Test-Path -LiteralPath $existingRunner -PathType Leaf)) {
+            $customServerExe = $existingRunner
+        }
+    } catch { }
+}
+
 $modelAlreadyDownloaded = $false
 if (Test-Path -LiteralPath $modelPath -PathType Leaf) {
-    try { $modelAlreadyDownloaded = (Get-Item -LiteralPath $modelPath).Length -ge 20GB } catch { }
+    try { $modelAlreadyDownloaded = (Get-Item -LiteralPath $modelPath).Length -ge 1GB } catch { }
 }
-$modelDrive = Get-DiskSpace $env:LOCALAPPDATA
+$modelDrive = Get-DiskSpace $ModelDir
+if (-not $modelAlreadyDownloaded -and $modelDrive -and $modelDrive.FreeBytes -lt 30GB) {
+    $pickModelDrive = [System.Windows.Forms.MessageBox]::Show("The default AI model drive ($($modelDrive.Root)) only has $($modelDrive.FreeGB) GB free (about 30 GB is recommended for the 21 GB model).`n`nChoose Yes to pick another drive or folder for the AI model, or No to keep the default location.", 'Choose AI model drive', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($pickModelDrive -eq [System.Windows.Forms.DialogResult]::Yes) {
+        $modelDialog = New-Object System.Windows.Forms.FolderBrowserDialog
+        $modelDialog.Description = 'Choose a folder with at least 30 GB free for the AI model'
+        $modelDialog.ShowNewFolderButton = $true
+        if ($modelDialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK -and $modelDialog.SelectedPath) {
+            $ModelDir = $modelDialog.SelectedPath
+            $modelPath = Join-Path $ModelDir 'Qwen3.6-35B-A3B-Q4_K_M.gguf'
+            if (Test-Path -LiteralPath $modelPath -PathType Leaf) {
+                try { $modelAlreadyDownloaded = (Get-Item -LiteralPath $modelPath).Length -ge 1GB } catch { }
+            }
+            $modelDrive = Get-DiskSpace $ModelDir
+        }
+    }
+}
 $vaultDrive = Get-DiskSpace $VaultPath
 $spaceWarnings = New-Object System.Collections.Generic.List[string]
 $minimumModelSpace = if ($modelAlreadyDownloaded) { 2GB } else { 30GB }
 if (-not $modelDrive) {
-    $spaceWarnings.Add("I couldn't check free space on the drive used for the AI model: $env:LOCALAPPDATA")
+    $spaceWarnings.Add("I couldn't check free space on the drive used for the AI model: $ModelDir")
 } elseif ($modelDrive.FreeBytes -lt $minimumModelSpace) {
     $neededGB = [Math]::Round($minimumModelSpace / 1GB)
     $spaceWarnings.Add("AI model drive ($($modelDrive.Root)) has $($modelDrive.FreeGB) GB free; about $neededGB GB is recommended$(if ($modelAlreadyDownloaded) { ' to install the remaining pieces' } else { ' for the first model download' }).")
@@ -364,10 +412,6 @@ if ($makeDefaultVault) {
     New-Item -ItemType Directory -Force -Path (Join-Path $VaultPath '.obsidian') | Out-Null
 }
 
-$Source = Split-Path -Parent $MyInvocation.MyCommand.Path
-$AppData = Join-Path $env:LOCALAPPDATA 'VaultBot'
-$LlamaDir = Join-Path $AppData 'llama'
-$ModelDir = Join-Path $AppData 'models'
 New-Item -ItemType Directory -Force -Path $AppData,$LlamaDir,$ModelDir | Out-Null
 
 Write-Host 'Step 3 of 6 — Connect Element X (optional)' -ForegroundColor Cyan
@@ -425,15 +469,41 @@ New-Item -ItemType Directory -Force -Path (Join-Path $VaultPath '_Tools') | Out-
 Copy-Item -LiteralPath (Join-Path $Source '_Tools\transcribe_cli.py') -Destination (Join-Path $VaultPath '_Tools\transcribe_cli.py') -Force
 
 Write-Host 'Installing the pieces Vault Bot needs...' -ForegroundColor Cyan
-& $pythonExe -m pip install --user -r (Join-Path $VaultPath 'requirements.txt')
+& $pythonExe -m pip --version 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    & $pythonExe -m ensurepip --upgrade 2>$null | Out-Null
+}
+$inVenv = (& $pythonExe -c "import sys; print('1' if sys.prefix != getattr(sys, 'base_prefix', sys.prefix) else '0')" 2>$null) -eq '1'
+if ($inVenv) {
+    & $pythonExe -m pip install -r (Join-Path $VaultPath 'requirements.txt')
+} else {
+    & $pythonExe -m pip install --user -r (Join-Path $VaultPath 'requirements.txt')
+}
 if ($LASTEXITCODE -ne 0) { throw 'Python dependencies could not be installed. Check your internet connection and run the installer again.' }
 
-$llamaExe = Join-Path $LlamaDir 'llama-server.exe'
-if (-not (Test-Path $llamaExe)) {
-    $zip = Join-Path $env:TEMP 'vaultbot-llama-b13159.zip'
-    $url = 'https://github.com/ggml-org/llama.cpp/releases/download/b13159/llama-b13159-bin-win-cpu-x64.zip'
-    Write-Host 'Getting the local AI runner...' -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $url -OutFile $zip
+$llamaExe = if ($customServerExe) { $customServerExe } else { Join-Path $LlamaDir 'llama-server.exe' }
+if (-not (Test-Path -LiteralPath $llamaExe)) {
+    $zip = Join-Path $env:TEMP 'vaultbot-llama.zip'
+    $llamaUrls = New-Object System.Collections.Generic.List[string]
+    try {
+        $llamaRelease = Invoke-RestMethod -Uri 'https://api.github.com/repos/ggml-org/llama.cpp/releases/latest' -Headers @{ 'User-Agent'='VaultBot-Setup' } -TimeoutSec 20
+        $vulkanAsset = $llamaRelease.assets | Where-Object { $_.name -match '^llama-.*-bin-win-vulkan-x64\.zip$' } | Select-Object -First 1
+        if ($vulkanAsset) { $llamaUrls.Add($vulkanAsset.browser_download_url) }
+        $cpuAsset = $llamaRelease.assets | Where-Object { $_.name -match '^llama-.*-bin-win-cpu-x64\.zip$' } | Select-Object -First 1
+        if ($cpuAsset) { $llamaUrls.Add($cpuAsset.browser_download_url) }
+    } catch { }
+    $llamaUrls.Add('https://github.com/ggml-org/llama.cpp/releases/download/b13159/llama-b13159-bin-win-vulkan-x64.zip')
+    $llamaUrls.Add('https://github.com/ggml-org/llama.cpp/releases/download/b13159/llama-b13159-bin-win-cpu-x64.zip')
+    Write-Host 'Getting the local AI runner (Vulkan + CPU compatible)...' -ForegroundColor Cyan
+    $downloadedLlama = $false
+    foreach ($candidateUrl in ($llamaUrls | Select-Object -Unique)) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $candidateUrl -OutFile $zip
+            $downloadedLlama = $true
+            break
+        } catch { }
+    }
+    if (-not $downloadedLlama) { throw 'Could not download the local AI runner (llama.cpp). Check your internet connection and rerun setup.' }
     Expand-Archive -LiteralPath $zip -DestinationPath $LlamaDir -Force
     $found = Get-ChildItem -LiteralPath $LlamaDir -Filter 'llama-server.exe' -Recurse | Select-Object -First 1
     if (-not $found) { throw 'The AI runner download did not contain llama-server.exe.' }
@@ -441,12 +511,12 @@ if (-not (Test-Path $llamaExe)) {
         Copy-Item $found.FullName $llamaExe -Force
         Get-ChildItem -LiteralPath $found.DirectoryName -Filter '*.dll' | Copy-Item -Destination $LlamaDir -Force
     }
-    Remove-Item -LiteralPath $zip -Force
+    Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
 }
 
-$model = Join-Path $ModelDir 'Qwen3.6-35B-A3B-Q4_K_M.gguf'
-if (-not (Test-Path $model)) {
-    Write-Host 'Downloading the local AI model (~21 GB, first install only)...' -ForegroundColor Cyan
+$model = $modelPath
+if (-not (Test-Path -LiteralPath $model)) {
+    Write-Host "Downloading the local AI model (~21 GB, first install only) into $ModelDir..." -ForegroundColor Cyan
     $env:VAULTBOT_MODEL_DIR = $ModelDir
     & $pythonExe -c "import os; from huggingface_hub import hf_hub_download; hf_hub_download(repo_id='ggml-org/Qwen3.6-35B-A3B-GGUF', filename='Qwen3.6-35B-A3B-Q4_K_M.gguf', local_dir=os.environ['VAULTBOT_MODEL_DIR'])"
     Remove-Item Env:\VAULTBOT_MODEL_DIR -ErrorAction SilentlyContinue
@@ -463,7 +533,7 @@ $llm | Add-Member -Force -NotePropertyName enabled -NotePropertyValue $true
 $llm | Add-Member -Force -NotePropertyName model_name -NotePropertyValue 'Qwen3.6-35B-A3B-Q4_K_M'
 $llm | Add-Member -Force -NotePropertyName model_path -NotePropertyValue $model
 $llm | Add-Member -Force -NotePropertyName server_exe -NotePropertyValue $llamaExe
-$llm | Add-Member -Force -NotePropertyName primary_endpoint -NotePropertyValue 'http://127.0.0.1:8083'
+$llm | Add-Member -Force -NotePropertyName primary_endpoint -NotePropertyValue 'http://127.0.0.1:8089'
 $llm | Add-Member -Force -NotePropertyName fallback_endpoint -NotePropertyValue 'http://127.0.0.1:8089'
 $llm | Add-Member -Force -NotePropertyName endpoint -NotePropertyValue 'http://127.0.0.1:8089'
 $llm | Add-Member -Force -NotePropertyName threads -NotePropertyValue ([Math]::Max(4,[Environment]::ProcessorCount - 2))
@@ -503,15 +573,17 @@ if ($pythonwExe -and (Test-Path -LiteralPath $pythonwExe)) {
         Show-Warning 'Vault Bot is installed, but Windows could not create the Desktop and Start Menu shortcuts.'
     }
 }
-$companionPidFile = Join-Path $AppData 'pids\vault_pixel_companion.pid'
-$companionRunning = $false
-if (Test-Path -LiteralPath $companionPidFile) {
-    $companionPidRaw = (Get-Content -LiteralPath $companionPidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
-    if ($companionPidRaw -match '^\d+$') {
-        $companionProcess = Get-Process -Id ([int]$companionPidRaw) -ErrorAction SilentlyContinue
-        $companionRunning = [bool]($companionProcess -and $companionProcess.ProcessName -match '^pythonw$')
+try {
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.CommandLine -and $_.CommandLine.IndexOf($VaultPath, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and (
+            $_.CommandLine -match 'watch_inbox\.ps1|matrix_listener\.py|vault_pixel_companion\.pyw'
+        )
+    } | ForEach-Object {
+        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
     }
-}
+    Start-Sleep -Milliseconds 500
+} catch { }
+$companionRunning = $false
 if (-not $companionRunning) {
     if ($pythonwExe -and (Test-Path -LiteralPath $pythonwExe)) {
         try { Start-Process -FilePath $pythonwExe -ArgumentList "`"$companionScript`"" -WorkingDirectory $VaultPath }
