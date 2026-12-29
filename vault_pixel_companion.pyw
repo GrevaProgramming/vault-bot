@@ -1265,5 +1265,30 @@ class VaultPixelCompanion:
         self.root.mainloop()
 
 
+_SINGLE_INSTANCE_MUTEX = None
+
+
+def _acquire_single_instance_lock() -> bool:
+    """Prevents duplicate companion windows via a Windows named mutex."""
+    global _SINGLE_INSTANCE_MUTEX
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.CreateMutexW(None, False, "Local\\VaultBotPixelCompanionSingleInstance")
+        if not handle:
+            return True
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            return False
+        _SINGLE_INSTANCE_MUTEX = handle
+    except Exception:
+        return True
+    return True
+
+
 if __name__ == "__main__":
+    if not _acquire_single_instance_lock():
+        sys.exit(0)
     VaultPixelCompanion().run()
